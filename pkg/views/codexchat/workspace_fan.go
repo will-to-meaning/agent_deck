@@ -2,7 +2,6 @@ package codexchat
 
 import (
 	"math"
-	"slices"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -57,55 +56,24 @@ func (v *workspaceView) renderRootFan(width, height int) {
 	_, rows := v.menuRows()
 	closing := v.menu.kind == menuNone
 	selected, elapsed := v.menu.list.Selected, time.Since(v.menu.openedAt)
+	wrapping := !closing && !v.workspace.motionOff && v.menu.wrap.Active(time.Now())
+	if wrapping {
+		selected = v.menu.wrap.Selection(time.Now())
+	}
 	if closing {
 		rows = v.rootMenuRows()
 		selected, elapsed = v.fanClosedSelection, time.Since(v.fanClosedAt)
 	}
-	var bendX, bendFrom, bendTo int
-	if n := len(v.fanTrail); n > 0 && !closing {
-		parent := v.fanTrail[n-1]
-		parentRows := slices.Clone(parent.rows)
-		if selected := parent.menu.list.Selected; selected >= 0 && selected < len(parentRows) {
-			parentRows[selected].detail = ""
+	levels := v.fanLayouts(width, height, rows, selected, closing)
+	for i, level := range levels {
+		last := i == len(levels)-1
+		age := visual.FanOpenDuration(len(level.rows))
+		if last && !v.workspace.motionOff && !wrapping {
+			age = elapsed
 		}
-		anchor := v.drawFan(area, parentRows, parent.menu.list.Selected, visual.FanOpenDuration(len(parentRows)), false, true)
-		if anchor.Width > 0 {
-			end := area.X + area.Width
-			required := 22
-			for _, row := range rows {
-				required = max(required, textwidth.StringWidth(fanLabel(row))+11)
-			}
-			if next := anchor.X + anchor.Width + 1; end-next >= required {
-				area.X, area.Width = next, end-next
-			} else {
-				bottom := area.Y + area.Height
-				bendX, bendFrom = anchor.X-2, anchor.Y
-				area.X, area.Width = bendX, end-bendX
-				if below := bottom - anchor.Y - 1; below >= 3 {
-					area.Y, area.Height = anchor.Y+1, below
-				} else {
-					area.Height = anchor.Y - area.Y
-				}
-				bendTo = area.Y + area.Height/2
-			}
-		}
+		v.drawFan(area, level, age, last && closing, !last)
 	}
-	if v.workspace.motionOff {
-		elapsed = visual.FanOpenDuration(len(rows))
-	}
-	anchor := v.drawFan(area, rows, selected, elapsed, closing, false)
-	if bendFrom != bendTo {
-		accent := baseStyle.Foreground(inkColor(ink.Accent))
-		for y := min(bendFrom, bendTo) + 1; y < max(bendFrom, bendTo); y++ {
-			v.screen.SetContent(bendX, y, '│', nil, accent)
-		}
-		corner, junction := '└', '┬'
-		if bendTo < bendFrom {
-			corner, junction = '┌', '┴'
-		}
-		v.screen.SetContent(bendX, bendFrom, junction, nil, accent)
-		v.screen.SetContent(bendX, bendTo, corner, nil, accent)
-	}
+	anchor := levels[len(levels)-1].layout.Anchor
 	if !closing {
 		v.screen.HideCursor()
 		if v.menu.kind == menuModelText && anchor.Width > 0 {
@@ -125,49 +93,84 @@ func fanLabel(row menuRow) string {
 	return row.label + "  ·  " + row.detail
 }
 
-func (v *workspaceView) drawFan(area visual.FanRect, rows []menuRow, selected int, elapsed time.Duration, closing, muted bool) visual.FanRect {
-	frame := visual.FanAt(len(rows), elapsed, closing)
-	positions := visual.SideFan(area, len(rows), selected)
-	if len(positions) == 0 {
-		return visual.FanRect{}
+type fanLevel struct {
+	rows   []menuRow
+	layout visual.FanLayout
+}
+
+func (v *workspaceView) fanLayouts(width, height int, rows []menuRow, selected int, closing bool) []fanLevel {
+	screen := visual.FanRect{Y: workspaceTop, Width: width, Height: height - workspaceTop - 1}
+	pane := v.fanArea(width, height)
+	var levels []fanLevel
+	appendLevel := func(rows []menuRow, selection int) {
+		widths := make([]int, len(rows))
+		for i, row := range rows {
+			widths[i] = textwidth.StringWidth(fanLabel(row))
+		}
+		var layout visual.FanLayout
+		if len(levels) == 0 {
+			layout = visual.PaneFan(screen, pane, widths, selection)
+		} else {
+			layout = visual.ChildFan(pane, levels[len(levels)-1].layout, widths, selection)
+		}
+		levels = append(levels, fanLevel{rows, layout})
 	}
-	labels := make([]string, len(rows))
-	for i, row := range rows {
-		labels[i] = textwidth.Truncate(fanLabel(row), area.Width-11)
+	if !closing {
+		for _, parent := range v.fanTrail {
+			rows := append([]menuRow(nil), parent.rows...)
+			if selected := parent.menu.list.Selected; selected >= 0 && selected < len(rows) {
+				rows[selected].detail = ""
+			}
+			appendLevel(rows, parent.menu.list.Selected)
+		}
 	}
-	v.shadeFan(area, labels, frame.Shade)
-	middle := area.Y + area.Height/2
+	appendLevel(rows, selected)
+	return levels
+}
+
+func (v *workspaceView) menuDirection(rows []menuRow) visual.FanDirection {
+	width, height := 160, 42
+	if v.screen != nil {
+		width, height = v.screen.Size()
+	}
+	levels := v.fanLayouts(width, height, rows, v.menu.list.Selected, false)
+	return levels[len(levels)-1].layout.Direction
+}
+
+func (v *workspaceView) drawFan(area visual.FanRect, level fanLevel, elapsed time.Duration, closing, muted bool) {
+	frame := visual.FanAt(len(level.rows), elapsed, closing)
+	layout := level.layout
+	if !muted && frame.Shade > 0 {
+		v.shadeRegions(area, layout.ShadeRegions(), frame.Shade, visual.FanFeather)
+	}
 	accent := baseStyle.Foreground(inkColor(ink.Accent))
-	if !closing || frame.Connector > 0 {
-		v.screen.SetContent(area.X, middle, '│', nil, accent)
+	for _, cell := range layout.Connector[:frame.ConnectorCells(layout)] {
+		v.clearFanCell(area, cell.X, cell.Y)
+		v.screen.SetContent(cell.X, cell.Y, cell.Glyph, nil, accent)
 	}
-	var anchor visual.FanRect
-	for _, pos := range positions {
+	for _, pos := range layout.Options {
 		if muted && pos.Distance != 0 {
 			continue
 		}
-		strength := frame.Ring(pos.Distance)
+		strength := frame.LabelOpacity(pos.Distance)
 		if strength < .02 {
 			continue
 		}
-		label := labels[pos.Index]
-		labelWidth := textwidth.StringWidth(label)
-		if pos.Distance == 0 {
-			anchor = visual.FanRect{X: pos.X, Y: pos.Y, Width: labelWidth, Height: 1}
-		}
-		for x := pos.X - 1; x <= pos.X+labelWidth; x++ {
+		row := level.rows[pos.Index]
+		label := textwidth.Truncate(fanLabel(row), pos.Width)
+		for x := pos.X - 1; x < pos.X+pos.Width; x++ {
 			v.clearFanCell(area, x, pos.Y)
 		}
 		fg := ink.Text
 		if pos.Distance == 0 {
 			fg = ink.Warning
 		}
-		if rows[pos.Index].disabled {
+		if row.disabled {
 			fg = ink.Muted
 		}
-		fg = visual.Mix(ink.Background, fg, math.Sqrt(strength))
-		if pos.Distance == 0 && !closing && !muted && !v.workspace.motionOff && elapsed >= visual.FanOpenDuration(len(rows)) && !rows[pos.Index].disabled {
-			band := (visual.Sweep{Duration: 900 * time.Millisecond, Radius: 2.2}).Loop(elapsed-visual.FanOpenDuration(len(rows)), 750*time.Millisecond, labelWidth)
+		fg = visual.Mix(ink.Background, fg, strength)
+		if pos.Distance == 0 && !closing && !muted && !v.workspace.motionOff && elapsed >= visual.FanOpenDuration(len(level.rows)) && !row.disabled {
+			band := frame.LabelSweep(pos.Width)
 			x := pos.X
 			for _, r := range label {
 				color := visual.Mix(fg, ink.Highlight, band.Strength(x-pos.X))
@@ -178,12 +181,6 @@ func (v *workspaceView) drawFan(area visual.FanRect, rows []menuRow, selected in
 			textwidth.Draw(v.screen, pos.X, pos.Y, label, baseStyle.Foreground(inkColor(fg)).Bold(pos.Distance == 0))
 		}
 	}
-	for i := 1; i <= int(math.Ceil(frame.Connector*7)); i++ {
-		x := area.X + i
-		v.clearFanCell(area, x, middle)
-		v.screen.SetContent(x, middle, '─', nil, accent)
-	}
-	return anchor
 }
 
 func (v *workspaceView) fanArea(width, height int) visual.FanRect {
@@ -196,28 +193,6 @@ func (v *workspaceView) fanArea(width, height int) visual.FanRect {
 		}
 	}
 	return visual.FanRect{X: area.x, Y: area.y, Width: area.width, Height: area.height}
-}
-
-func (v *workspaceView) shadeFan(area visual.FanRect, labels []string, strength float64) {
-	if strength <= 0 {
-		return
-	}
-	middle := area.Y + area.Height/2
-	left, right, top, bottom := area.X+9, area.X+9, middle, middle
-	for selected := range labels {
-		for _, pos := range visual.SideFan(area, len(labels), selected) {
-			left = min(left, pos.X-1)
-			right = max(right, pos.X+textwidth.StringWidth(labels[pos.Index])+1)
-			top = min(top, pos.Y)
-			bottom = max(bottom, pos.Y)
-		}
-	}
-	// Reserve a clear row around the labels before the feathered edge begins.
-	regions := []visual.FanRect{
-		{X: left - 3, Y: top - 1, Width: right - left + 7, Height: bottom - top + 3},
-		{X: area.X + 1, Y: middle, Width: 7, Height: 1},
-	}
-	v.shadeRegions(area, regions, strength, 5)
 }
 
 func (v *workspaceView) shadeRegions(area visual.FanRect, regions []visual.FanRect, strength, feather float64) {

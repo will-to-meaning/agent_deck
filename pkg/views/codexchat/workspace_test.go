@@ -398,7 +398,7 @@ func TestWindowFanUsesFocusedPaneAndScheduledFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	y := area.Y + area.Height/2
-	if got, _, _, _ := screen.GetContent(area.X+7, y); got != '─' {
+	if got, _, _, _ := screen.GetContent(area.X+5, y); got != '─' {
 		t.Fatalf("no connector at the right pane: %q", got)
 	}
 	if got, _, _, _ := screen.GetContent(7, y); got == '─' {

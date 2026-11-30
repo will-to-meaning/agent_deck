@@ -69,6 +69,8 @@ func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 		delay = 16 * time.Millisecond
 	case v.closingAll:
 		delay = 30 * time.Millisecond
+	case v.menu.wrap.Active(time.Now()):
+		delay = 16 * time.Millisecond
 	case v.fanClosing() || v.menu.kind != menuNone:
 		delay = 30 * time.Millisecond
 	case len(v.workspace.tabs) == 0:

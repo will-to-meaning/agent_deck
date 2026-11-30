@@ -49,6 +49,7 @@ const (
 type workspaceMenu struct {
 	kind      menuKind
 	list      visual.OptionList
+	wrap      visual.FanWrap
 	allModels bool
 	window    int
 	input     []rune
@@ -237,11 +238,23 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 	w := v.workspace
 	m := &v.menu
 	key := event.Key()
-	if m.kind != menuModelText {
-		if key == tcell.KeyRight && m.kind != menuTheme {
+	if m.kind != menuModelText && isArrow(key) {
+		_, rows := v.menuRows()
+		arrow := map[tcell.Key]visual.FanDirection{
+			tcell.KeyLeft: visual.FanLeft, tcell.KeyRight: visual.FanRight,
+			tcell.KeyUp: visual.FanUp, tcell.KeyDown: visual.FanDown,
+		}[key]
+		switch v.menuDirection(rows).Action(arrow) {
+		case visual.FanPrevious:
+			key = tcell.KeyUp
+		case visual.FanNext:
+			key = tcell.KeyDown
+		case visual.FanEnter:
+			if m.kind == menuTheme {
+				return nil // A live theme preview is saved with Enter.
+			}
 			key = tcell.KeyEnter
-		}
-		if key == tcell.KeyLeft {
+		case visual.FanBack:
 			key = tcell.KeyEscape
 		}
 	}
@@ -279,9 +292,14 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 	_, rows := v.menuRows()
 	switch key {
 	case tcell.KeyUp, tcell.KeyDown, tcell.KeyPgUp, tcell.KeyPgDn:
-		delta := map[tcell.Key]int{tcell.KeyUp: -1, tcell.KeyDown: 1, tcell.KeyPgUp: -5, tcell.KeyPgDn: 5}[event.Key()]
+		delta := map[tcell.Key]int{tcell.KeyUp: -1, tcell.KeyDown: 1, tcell.KeyPgUp: -5, tcell.KeyPgDn: 5}[key]
+		previous := m.list.Selected
 		m.list.Move(len(rows), delta)
 		m.flashAt, m.notice = time.Now(), ""
+		m.wrap = visual.FanWrap{}
+		if !w.motionOff && previous != m.list.Selected && (previous+delta < 0 || previous+delta >= len(rows)) {
+			m.wrap = visual.FanWrap{From: previous, To: m.list.Selected, Started: m.flashAt}
+		}
 		if m.kind == menuTheme {
 			applyTheme(visual.Themes()[m.list.Selected].ID)
 		}
