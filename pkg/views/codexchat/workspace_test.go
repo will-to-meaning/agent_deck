@@ -1,6 +1,7 @@
 package codexchat
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -55,6 +56,7 @@ func TestWorkspaceRoutesInputAndKeepsDetachedUpdates(t *testing.T) {
 	key(tcell.KeyRune, 'a')
 	key(tcell.KeyF5, 0)
 	key(tcell.KeyRune, 'b')
+	v.flushBufferedDraft()
 	if string(first.draft) != "a" || string(second.draft) != "b" {
 		t.Fatalf("drafts leaked across tabs: %q %q", first.draft, second.draft)
 	}
@@ -116,16 +118,13 @@ func TestWorkspaceMenuStagesModelAndExitFocusesActiveWork(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if front.desiredModel != "model-b" || front.model != "model-a" || back.desiredModel != "" || v.menu.kind != menuRestart || v.previewWindow() != 0 {
-		t.Fatal("model should be staged for only the chosen tab, and preview its restart")
+	if !front.closed || w.tabs[0] == front || w.tabs[0].desiredModel != "model-b" || back.pendingModel != "" || v.menu.kind != menuNone {
+		t.Fatal("model change should restart only the selected idle pane")
 	}
-	_ = key(tcell.KeyDown)
-	if v.previewWindow() != 1 || w.active != 0 || v.menu.flashAt.IsZero() {
-		t.Fatal("hover should preview the second tab without switching focus")
-	}
-	_ = key(tcell.KeyEnter)
-	if w.tabs[1] != back || back.closed || v.menu.notice == "" {
-		t.Fatal("active windows must block restart")
+	v.menu.allModels = true
+	v.stageModel(0, "model-c")
+	if w.tabs[1] != back || back.closed || back.pendingModel != "model-c" || v.modelToastUntil.IsZero() {
+		t.Fatal("working pane must retain its turn and show a deferred restart notice")
 	}
 	if open, running := w.exitStatus(); open != 2 || running != 1 {
 		t.Fatalf("exit status = %d open, %d running", open, running)
@@ -222,7 +221,7 @@ func TestOverviewShowsEveryPaneAtFullStrength(t *testing.T) {
 		if err := v.Render(); err != nil {
 			t.Fatal(err)
 		}
-		panes, _ := arrangePanes(paneBounds{y: workspaceTop, width: 120, height: 26}, 2, 0, true)
+		panes, _ := arrangePanes(paneBounds{y: workspaceTop, width: 120, height: 30 - workspaceTop - 1}, 2, 0, true)
 		for i, p := range panes {
 			r, _, _, _ := screen.GetContent(p.x, p.y+p.height-1)
 			_, _, s, _ := screen.GetContent(p.x+3, p.y+2)
@@ -235,16 +234,33 @@ func TestOverviewShowsEveryPaneAtFullStrength(t *testing.T) {
 		}
 		return
 	}
-	if l, r, lf, rf := read(); l != '┗' || r != '└' || lf == rf {
+	if l, r, lf, rf := read(); l != '╰' || r != '└' || lf == rf {
 		t.Fatal("focus should frame one pane and dim the other")
+	}
+	for x, want := range map[int]rune{0: '╭', 59: '╮', 60: '╭', 119: '╮'} {
+		r, _, style, _ := screen.GetContent(x, 1)
+		color, _, _ := style.Decompose()
+		if r != want || color != inkColor(readyBlue) {
+			t.Fatalf("expected an equally sized blue Ready frame at column %d", x)
+		}
+	}
+	for _, y := range []int{workspaceTop + 1, workspaceTop + 3} {
+		if r, _, _, _ := screen.GetContent(70, y); r != ' ' {
+			t.Fatalf("unselected title should have no horizontal border, got %q", r)
+		}
 	}
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF8, 0, 0))
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyRune, 'x', 0))
 	if l, r, lf, rf := read(); !w.overview || l != '└' || r != '└' || lf != rf || len(a.draft) != 0 {
 		t.Fatal("overview should show both panes at full intensity without routing input")
 	}
+	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF8, 0, 0))
+	if l, r, _, _ := read(); w.overview || !w.split || w.active != 0 || l != '╰' || r != '└' {
+		t.Fatal("pressing F8 again should focus the original pane and keep the split")
+	}
+	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF8, 0, 0))
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF5, 0, 0))
-	if l, r, lf, rf := read(); w.overview || l != '└' || r != '┗' || lf == rf {
+	if l, r, lf, rf := read(); w.overview || l != '└' || r != '╰' || lf == rf {
 		t.Fatal("switching should focus the next pane")
 	}
 }
@@ -442,10 +458,15 @@ func TestWorkspaceMotionSettlesAndCanBeDisabled(t *testing.T) {
 	}
 	defer v.Cleanup()
 	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: 80, height: 22, y: workspaceTop}, focused: true}
-	v.drawPaneRule(pane, focusSweep.Duration)
+	c.screen = pane
+	pane.statusFrameAt = time.Now()
+	pane.focusElapsed = focusSweep.Duration
+	c.renderStatusLine(80)
 	_, _, settled, _ := pane.GetContent(40, 0)
-	v.drawPaneRule(pane, focusSweep.Duration/2)
+	pane.focusElapsed = focusSweep.Duration / 2
+	c.renderStatusLine(80)
 	_, _, moving, _ := pane.GetContent(40, 0)
+	c.screen = nil
 	if moving == settled {
 		t.Fatal("the active rule should brighten as the band passes")
 	}
@@ -462,5 +483,40 @@ func TestWorkspaceMotionSettlesAndCanBeDisabled(t *testing.T) {
 	_, _, disabled, _ := pane.GetContent(40, 0)
 	if disabled != settled || v.frameTimer != nil || v.elapsed() != time.Duration(0) || len(c.draft) != 0 {
 		t.Fatal("Alt+M should settle the sweep, stop frame updates, and leave draft input alone")
+	}
+}
+
+func TestF9ContinuesInterruptedTurnWithoutSendingDraft(t *testing.T) {
+	var sent bytes.Buffer
+	c := &chat{ready: true, threadID: "thread",
+		draft: []rune("commit and push"), requests: map[string]string{},
+		server: &appServer{writer: json.NewEncoder(&sent)}}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{c}}}
+	pressF9 := func() {
+		t.Helper()
+		if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyF9, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModCtrl)); err != nil {
+		t.Fatal(err)
+	}
+	c.receive(rpcMessage{Method: "turn/started", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"turn"}}`)})
+	c.draft, c.cursor = []rune("unsent draft"), 4
+	sent.Reset()
+	pressF9()
+	if !strings.Contains(sent.String(), `"method":"turn/interrupt"`) {
+		t.Fatalf("expected F9 to interrupt the active turn: %s", &sent)
+	}
+	c.receive(rpcMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"turn","status":"interrupted"}}`)})
+	if !c.canContinue() {
+		t.Fatal("interrupted pane should offer continuation")
+	}
+	sent.Reset()
+	pressF9()
+	if !strings.Contains(sent.String(), `"method":"turn/start"`) ||
+		!strings.Contains(sent.String(), `"threadId":"thread"`) || !strings.Contains(sent.String(), "commit and push") || !c.working ||
+		strings.Contains(sent.String(), "unsent draft") || string(c.draft) != "unsent draft" || c.cursor != 4 {
+		t.Fatalf("F9 should continue in the same thread while preserving draft and cursor: %s", &sent)
 	}
 }

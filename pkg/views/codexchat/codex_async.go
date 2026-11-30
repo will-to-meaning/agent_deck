@@ -69,14 +69,18 @@ func (c *chat) sendCodexAsyncReply() {
 		return
 	}
 	method := "turn/start"
-	params := c.codexInput(c.asyncReplies[0].text)
+	params := c.codexTurnInput(c.asyncReplies[0].text)
 	c.asyncRetryAfter = ""
 	if c.working {
 		method = "turn/steer"
+		params = c.codexInput(c.asyncReplies[0].text)
 		params["expectedTurnId"] = c.turnID
 		c.asyncRetryAfter = c.turnID
 	}
 	if c.request(method, params) {
+		if !c.working {
+			c.beginMode()
+		}
 		c.asyncReplyRequest = strconv.Itoa(c.nextID)
 		c.notice = ""
 		c.working = true

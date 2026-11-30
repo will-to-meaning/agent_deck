@@ -15,6 +15,7 @@ import (
 // BubbleTeaSelector is the Bubble Tea version of selector
 type BubbleTeaSelector struct {
 	viewList    []views.Metadata
+	extraViews  []views.Metadata
 	selectedIdx int
 	width       int
 	height      int
@@ -24,10 +25,11 @@ type BubbleTeaSelector struct {
 }
 
 // NewBubbleTeaSelector creates a new Bubble Tea selector
-func NewBubbleTeaSelector() *BubbleTeaSelector {
+func NewBubbleTeaSelector(extraViews ...views.Metadata) *BubbleTeaSelector {
 	s := &BubbleTeaSelector{
 		selectedIdx: 0,
 		spinner:     animation.NewSpinner(),
+		extraViews:  extraViews,
 	}
 	s.loadViews()
 	s.spinner.Start()
@@ -36,7 +38,7 @@ func NewBubbleTeaSelector() *BubbleTeaSelector {
 
 // loadViews refreshes the menu metadata for the current data source.
 func (s *BubbleTeaSelector) loadViews() {
-	s.viewList = views.GetRegistry().GetAll()
+	s.viewList = append(views.GetRegistry().GetAll(), s.extraViews...)
 	s.selectedIdx = min(s.selectedIdx, len(s.viewList)-1)
 }
 
@@ -87,19 +89,13 @@ func (s *BubbleTeaSelector) HandleKey(msg tea.KeyMsg) int {
 	case "ctrl+c", "esc", "q", "Q":
 		return -2 // Quit
 
-	case "up", "k":
-		if s.selectedIdx > 0 {
-			s.selectedIdx--
-			// 切换选项时随机选择动画（排除当前动画）
-			currentAnim := s.spinner.GetAnimationType()
-			s.spinner.SetAnimationType(animation.RandomAnimationTypeExcept(currentAnim))
-		}
-		return -1
-
-	case "down", "j":
-		if s.selectedIdx < len(s.viewList)-1 {
-			s.selectedIdx++
-			// 切换选项时随机选择动画（排除当前动画）
+	case "up", "k", "down", "j":
+		if count := len(s.viewList); count > 1 {
+			step := 1
+			if msg.String() == "up" || msg.String() == "k" {
+				step = -1
+			}
+			s.selectedIdx = (s.selectedIdx + step + count) % count
 			currentAnim := s.spinner.GetAnimationType()
 			s.spinner.SetAnimationType(animation.RandomAnimationTypeExcept(currentAnim))
 		}

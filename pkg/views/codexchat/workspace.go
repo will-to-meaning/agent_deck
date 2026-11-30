@@ -21,13 +21,14 @@ const ViewID = "workspace"
 type workspace struct {
 	// The terminal event loop owns tabs, focus, and split mode. Each session
 	// owns its protocol state and keeps receiving events between views.
-	tabs      []*chat
-	active    int
-	split     bool
-	overview  bool
-	motionOff bool
-	before    *paneLayout
-	retiring  sync.WaitGroup
+	tabs           []*chat
+	active         int
+	split          bool
+	overview       bool
+	motionOff      bool
+	before         *paneLayout
+	beforeCloseAll workspaceSnapshot
+	retiring       sync.WaitGroup
 
 	wakeMu sync.Mutex
 	screen tcell.Screen
@@ -124,14 +125,23 @@ func (w *workspace) focusForExit() {
 	}
 }
 
-// Shutdown stops app-server processes on Deck exit.
-func Shutdown() {
+// Shutdown saves the last workspace and stops its processes.
+func Shutdown() error {
+	saved := liveWorkspace.exitSnapshot()
 	var closing sync.WaitGroup
 	for _, c := range liveWorkspace.tabs {
 		closing.Go(c.close)
 	}
 	closing.Wait()
 	liveWorkspace.retiring.Wait()
+	if len(saved.Panes) == 0 {
+		return nil
+	}
+	path, err := savedWorkspacePath()
+	if err != nil {
+		return err
+	}
+	return writeWorkspaceSnapshot(path, saved)
 }
 
 func (w *workspace) openFor(kind core.SourceKind, project, home string, session *core.Session) {
@@ -250,20 +260,32 @@ func (w *workspace) wake() {
 }
 
 type workspaceView struct {
+	modelToast         string
+	modelToastUntil    time.Time
 	workspace          *workspace
 	screen             tcell.Screen
 	message            string
 	menu               workspaceMenu
 	focusSince         time.Time
 	frameTimer         *time.Timer
+	statusAnimating    bool
 	fanClosedAt        time.Time
 	fanClosedSelection int
+	stopCtrlWatch      chan struct{}
+	ctrlLastInput      time.Time
+	ctrlHintReady      bool
+	ctrlHintSince      time.Time
 	fanPane            int
 	fanTrail           []fanParent
 	themeBefore        string
 	motion             *paneMotion
 	closingAll         bool
 	closingWindow      <-chan struct{}
+	paste              *draftPaste
+	bufferedDraft      *draftPaste
+	draftDeadline      time.Time
+	draftTimer         *time.Timer
+	rawCRAt            time.Time
 }
 
 func (v *workspaceView) Metadata() views.Metadata {
@@ -278,14 +300,22 @@ func (v *workspaceView) Init(screen tcell.Screen) error {
 	v.screen = screen
 	v.focusSince = time.Now()
 	applyTheme(core.GetConfig().GetDisplay().WorkspaceTheme)
+	screen.EnablePaste()
 	v.workspace.attach(screen)
+	v.startCtrlWatch()
 	return nil
 }
 
 func (v *workspaceView) Cleanup() error {
+	v.flushBufferedDraft()
 	v.restoreTheme()
 	v.stopFrame()
+	if v.stopCtrlWatch != nil {
+		close(v.stopCtrlWatch)
+		v.stopCtrlWatch = nil
+	}
 	v.workspace.attach(nil)
+	v.screen.DisablePaste()
 	v.screen.HideCursor()
 	return nil
 }
@@ -297,18 +327,55 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		return errBack
 	case *tcell.EventResize:
 		v.screen.Sync()
+	case *tcell.EventPaste:
+		v.handleDraftPaste(event)
 	case *tcell.EventInterrupt:
+		if held, ok := event.Data().(ctrlHoldEvent); ok && held.watch == v.stopCtrlWatch {
+
+			v.ctrlHintSince = held.since.Add(ctrlHintDelay)
+			v.ctrlHintReady = held.ready && v.ctrlLastInput.Before(held.since.Add(-ctrlPollInterval))
+		}
 		if update, ok := event.Data().(workspaceUpdate); ok && update.owner == w {
 			w.wakeMu.Lock()
 			w.queued = false
 			w.wakeMu.Unlock()
+			active, overview := w.active, w.overview
+			for i, c := range w.tabs {
+				c.mu.Lock()
+				restart := c.restartAfterConnect && !c.connecting
+				if restart {
+					c.restartAfterConnect = false
+				}
+				c.mu.Unlock()
+				if restart {
+					w.restart(i)
+				}
+			}
+			w.active, w.overview = active, overview
 			if v.closingAll {
 				return v.advanceCloseAll()
 			}
 		}
 	case *tcell.EventKey:
+		v.ctrlLastInput = time.Now()
+		v.ctrlHintReady = false
+		if v.paste != nil {
+			v.paste.handleKey(event)
+			return nil
+		}
 		if v.closingAll {
 			return nil
+		}
+		if v.bufferDraftKey(event) {
+			return nil
+		}
+		v.flushBufferedDraft()
+		v.rawCRAt = time.Time{}
+		if hasNativeClipboard && event.Key() == tcell.KeyCtrlV {
+			if paste := v.pasteDestination(); paste.target != nil {
+				paste.insert(nativeClipboardText())
+				return nil
+			}
 		}
 		if event.Key() == tcell.KeyCtrlC {
 			if v.menu.kind != menuNone {
@@ -355,6 +422,21 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		if len(w.tabs) == 0 {
 			return nil
 		}
+		if event.Modifiers() == tcell.ModCtrl && isArrow(event.Key()) {
+			v.moveDirectional(event.Key())
+			return nil
+		}
+		if event.Key() == tcell.KeyBacktab {
+			if w.overview {
+				w.overview = false
+				v.focusSince = time.Now()
+			}
+			c := w.tabs[w.active]
+			c.mu.Lock()
+			c.cycleMode()
+			c.mu.Unlock()
+			return nil
+		}
 		if event.Key() == tcell.KeyTab || (w.overview && event.Key() == tcell.KeyEnter) {
 			for offset := 1; offset <= len(w.tabs); offset++ {
 				index := (w.active + offset) % len(w.tabs)
@@ -397,7 +479,8 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			}
 			v.closeSelectedWindow(w.active)
 		case tcell.KeyF8:
-			w.split, w.overview = true, true
+			w.split, w.overview = true, !w.overview
+			v.focusSince = time.Now()
 		default:
 			if w.overview {
 				return nil
@@ -433,6 +516,7 @@ func (v *workspaceView) advanceCloseAll() error {
 		return errQuit
 	}
 	if running > 0 || !v.closeSelectedWindow(w.active) {
+		w.beforeCloseAll = workspaceSnapshot{}
 		v.closingAll = false
 		v.message = closeAllBlocked()
 		return nil

@@ -14,7 +14,7 @@ import (
 const (
 	minPaneWidth  = 36
 	minPaneHeight = 12
-	workspaceTop  = 3
+	workspaceTop  = 4
 )
 
 type sessionStatus struct {
@@ -39,7 +39,7 @@ func (c *chat) status() sessionStatus {
 		case "interrupted":
 			return sessionStatus{local("Interrupted", "已中断"), '–', inkColor(ink.Muted)}
 		default:
-			return sessionStatus{local("Ready", "就绪"), '○', inkColor(ink.Muted)}
+			return sessionStatus{local("Ready", "就绪"), '○', inkColor(readyBlue)}
 		}
 	case c.notice != "":
 		return sessionStatus{local("Unavailable", "不可用"), '×', inkColor(ink.Danger)}
@@ -49,8 +49,18 @@ func (c *chat) status() sessionStatus {
 }
 
 func (v *workspaceView) Render() error {
+	if v.paste != nil {
+		return nil
+	}
+	if v.bufferedDraft != nil {
+		if time.Now().Before(v.draftDeadline) {
+			return nil
+		}
+		v.flushBufferedDraft()
+	}
 	screen := v.screen
 	w := v.workspace
+	v.statusAnimating = false
 	width, height := screen.Size()
 	screen.Fill(' ', baseStyle)
 	screen.HideCursor()
@@ -97,20 +107,25 @@ func (v *workspaceView) Render() error {
 			running++
 		}
 	}
-	header := fmt.Sprintf(local("Agent Workspace  ·  %s %d/%d  ·  %d running  ·  %d waiting", "Agent 工作区  ·  %s %d/%d  ·  %d 运行中  ·  %d 等待选择"),
-		mode, paneCount, len(w.tabs), running, waiting)
+	header := fmt.Sprintf(local("Agent Workspace · %s %d/%d", "Agent 工作区 · %s %d/%d"), mode, paneCount, len(w.tabs))
+	counts := fmt.Sprintf(local("%d running  ·  %d waiting", "%d 运行中  ·  %d 等待选择"), running, waiting)
 	chrome := focusStyle.Background(inkColor(ink.Surface))
 	paintRow(screen, 0, 0, width, chrome)
-	textwidth.Draw(screen, 2, 0, textwidth.Truncate(header, width-4), chrome)
+	countsX := (width - textwidth.StringWidth(counts)) / 2
+	if countsX >= 10 {
+		textwidth.Draw(screen, 2, 0, textwidth.Truncate(header, countsX-4), chrome)
+	}
+	textwidth.DrawCentered(screen, width, 0, counts, chrome.Bold(true))
 	selecting := !w.overview || preview >= 0
 	tabFocus := -1
 	if selecting {
 		tabFocus = focus
 	}
+	now := time.Now()
 	if len(w.tabs) > 0 {
-		v.renderTabs(width, statuses, elapsed, tabFocus)
+		v.renderTabs(width, statuses, now, tabFocus)
 	}
-	for _, entry := range panes {
+	for i, entry := range panes {
 		bounds := entry.bounds
 		c := entry.chat
 		focused := selecting && focus < len(w.tabs) && c == w.tabs[focus]
@@ -121,6 +136,7 @@ func (v *workspaceView) Render() error {
 			content = paneBounds{x: bounds.x + 1, y: bounds.y + 1, width: bounds.width - 2, height: bounds.height - 2}
 		}
 		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing}
+
 		var top, bottom int
 		if entry.reveal {
 			top, bottom = visual.SplitLines(bounds.height, entry.openness)
@@ -128,6 +144,13 @@ func (v *workspaceView) Render() error {
 			pane.clipped, pane.clipTop, pane.clipBottom = true, top, bottom
 		}
 		c.mu.Lock()
+		showMotion := pane.focused || !selecting && c.status().mark == '●'
+		if showMotion && !w.motionOff && !entry.reveal && content.width >= minPaneWidth && content.height >= minPaneHeight {
+			pane.focusElapsed = elapsed
+			pane.statusFrameAt = now
+			pane.statusPhase = time.Duration(i) * 210 * time.Millisecond
+			v.statusAnimating = v.statusAnimating || c.statusAnimationActive(now)
+		}
 		c.screen = pane
 		c.render()
 		c.screen = nil
@@ -136,13 +159,30 @@ func (v *workspaceView) Render() error {
 			v.drawSplitLines(bounds, top, bottom)
 		} else if framed {
 			v.drawPaneFrame(bounds, focused, flashing, elapsed)
-		} else {
-			v.drawPaneRule(pane, elapsed)
 		}
 	}
-	footer := local("F1 Options · F4/F5 Switch · F6 Split · F7 Close · F8 Overview · Esc Back · Alt+M Motion", "F1 选项 · F4/F5 切换 · F6 分屏 · F7 关闭 · F8 总览 · Esc 返回 · Alt+M 动效")
+	if v.ctrlHintReady && v.menu.kind == menuNone && !v.closingAll && len(w.tabs) > 1 && nativeCtrlDown() {
+		v.drawCtrlHint(area)
+	}
+	if left := time.Until(v.modelToastUntil); left > 0 {
+		label := textwidth.Truncate(v.modelToast, width-6)
+		cols := textwidth.StringWidth(label)
+		x, y := (width-cols)/2, height/2
+		strength := 1.0
+		if !w.motionOff {
+			strength = min(1.0, float64(left)/float64(300*time.Millisecond))
+		}
+		rect := visual.FanRect{X: x - 1, Y: y - 1, Width: cols + 2, Height: 3}
+		v.shadeRegions(visual.FanRect{Width: width, Height: height}, []visual.FanRect{rect}, strength, 3)
+		style := baseStyle.Foreground(inkColor(visual.Mix(ink.Background, ink.Accent, strength))).Bold(true)
+		for col := x; col < x+cols; col++ {
+			v.clearFanCell(visual.FanRect{Width: width, Height: height}, col, y)
+		}
+		textwidth.Draw(screen, x, y, label, style)
+	}
+	footer := local("F1 Options · Ctrl+Arrows Switch · F6 Split · F7 Close · F8 Overview · Esc Back · Alt+M Motion", "F1 选项 · Ctrl+方向键 切换 · F6 分屏 · F7 关闭 · F8 总览 · Esc 返回 · Alt+M 动效")
 	if w.overview {
-		footer = local("Overview · F4/F5 Focus a window · F1 Options · Esc Back", "总览 · F4/F5 选择窗口 · F1 选项 · Esc 返回")
+		footer = local("Overview · F8 Exit overview · Ctrl+Arrows Focus · F1 Options · Esc Back", "总览 · F8 退出总览 · Ctrl+方向键 选择窗口 · F1 选项 · Esc 返回")
 	}
 	if waiting > 0 {
 		footer = local("Tab Focus a waiting form · ", "Tab 跳到待填写的表单 · ") + footer
@@ -158,27 +198,67 @@ func (v *workspaceView) Render() error {
 	return nil
 }
 
-func (v *workspaceView) renderTabs(width int, statuses []sessionStatus, elapsed time.Duration, focus int) {
+func (v *workspaceView) renderTabs(width int, statuses []sessionStatus, now time.Time, focus int) {
 	w := v.workspace
-	tabWidth := min(24, max(12, (width-4)/min(len(w.tabs), 4)))
-	capacity := max((width-4)/tabWidth, 1)
+	const minTabWidth = 12
+	visible := min(len(statuses), max(1, width/minTabWidth))
 	anchor := focus
 	if anchor < 0 {
 		anchor = w.active
 	}
-	start := min(max(anchor-capacity/2, 0), max(len(w.tabs)-capacity, 0))
-	for i := start; i < min(start+capacity, len(w.tabs)); i++ {
-		x := 2 + (i-start)*tabWidth
+	start := min(max(anchor-visible/2, 0), len(statuses)-visible)
+	for slot := range visible {
+		i := start + slot
+		x, end := slot*width/visible, (slot+1)*width/visible
+		tabWidth := end - x
+		status := statuses[i]
+		selected := i == focus
 		label := strconv.Itoa(i+1) + " " + filepath.Base(w.tabs[i].project)
-		if i == focus {
+		labelStyle := baseStyle
+		if selected {
 			label = "▸ " + label
+			labelStyle = labelStyle.Foreground(inkColor(ink.Success)).Bold(true)
 		}
-		v.drawTabText(x, tabWidth-2, label, i == focus, elapsed)
-		style := baseStyle
-		if i == focus {
-			style = selectedTab
+		edgeColor := visual.RGB(status.color.Hex())
+		var left, right visual.Band
+		if status.mark == '●' {
+			edgeColor = visual.Mix(flowCyan, flowViolet, .45)
+			if !w.motionOff {
+				left, right = runningBands(tabWidth, now, time.Duration(i)*210*time.Millisecond)
+				v.statusAnimating = true
+			}
 		}
-		v.screen.SetContent(x+tabWidth-2, 1, statuses[i].mark, nil, style.Foreground(statuses[i].color).Bold(true))
+		for col := range tabWidth {
+			a, b := left.Strength(col), right.Strength(col)
+			color := visual.Mix(edgeColor, flowCyan, a)
+			color = visual.Mix(color, flowViolet, b)
+			frame := baseStyle.Foreground(inkColor(color)).Bold(selected)
+			top, bottom := '─', '─'
+			switch col {
+			case 0:
+				top, bottom = '╭', '╰'
+			case tabWidth - 1:
+				top, bottom = '╮', '╯'
+			}
+			v.screen.SetContent(x+col, 1, top, nil, frame)
+			v.screen.SetContent(x+col, 3, bottom, nil, frame)
+			if col == 0 || col == tabWidth-1 {
+				v.screen.SetContent(x+col, 2, '│', nil, frame)
+				continue
+			}
+			tint := visual.Mix(ink.Background, flowCyan, .56*a)
+			tint = visual.Mix(tint, flowViolet, .56*b)
+			v.screen.SetContent(x+col, 2, ' ', nil, baseStyle.Background(inkColor(tint)))
+		}
+		col := x + 2
+		for _, r := range textwidth.Truncate(label, tabWidth-5) {
+			_, _, cell, _ := v.screen.GetContent(col, 2)
+			_, background, _ := cell.Decompose()
+			v.screen.SetContent(col, 2, r, nil, labelStyle.Background(background))
+			col += max(1, textwidth.StringWidth(string(r)))
+		}
+		_, _, markerCell, _ := v.screen.GetContent(end-3, 2)
+		v.screen.SetContent(end-3, 2, status.mark, nil, markerCell.Foreground(status.color).Bold(true))
 	}
 }
 
@@ -217,6 +297,9 @@ type paneScreen struct {
 	dimStyles           map[tcell.Style]tcell.Style
 	clipped             bool
 	clipTop, clipBottom int
+	focusElapsed        time.Duration
+	statusFrameAt       time.Time
+	statusPhase         time.Duration
 }
 
 func (p *paneScreen) Size() (int, int) { return p.width, p.height }

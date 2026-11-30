@@ -48,7 +48,11 @@ var lastViewID string
 var returning bool
 
 func initialModel() model {
-	sel := selector.NewBubbleTeaSelector()
+	var extraViews []views.Metadata
+	if entry, ok := codexchat.SavedWorkspaceEntry(); ok {
+		extraViews = append(extraViews, entry)
+	}
+	sel := selector.NewBubbleTeaSelector(extraViews...)
 	sel.SelectByID(lastViewID)
 	return model{
 		selector: sel,
@@ -172,7 +176,11 @@ func (m model) requestExit() (tea.Model, tea.Cmd) {
 }
 
 func main() {
-	defer codexchat.Shutdown()
+	defer func() {
+		if err := codexchat.Shutdown(); err != nil {
+			fmt.Fprintln(os.Stderr, "AgentDeck:", err)
+		}
+	}()
 	// Initialize random seed
 	rand.Seed(time.Now().UnixNano())
 
@@ -202,6 +210,9 @@ func main() {
 	} else {
 		mgr.SetLanguage(i18n.LanguageEnglish)
 	}
+
+	saveFullscreen := restoreFullscreen(config)
+	defer saveFullscreen()
 
 	// Main loop: selector -> view -> back to selector
 	for {
@@ -268,7 +279,13 @@ func runView(viewID string) bool {
 	}
 
 	// Load the view
-	view, err := views.GetRegistry().Get(viewID)
+	var view views.View
+	if viewID == codexchat.RestoreViewID {
+		view = codexchat.NewRestoredWorkspace()
+		viewID, lastViewID = codexchat.ViewID, codexchat.ViewID
+	} else {
+		view, err = views.GetRegistry().Get(viewID)
+	}
 	if err != nil {
 		raw.Fini()
 		fmt.Printf("Error loading view: %v\n", err)

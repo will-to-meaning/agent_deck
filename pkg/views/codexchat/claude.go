@@ -26,9 +26,10 @@ type claudeContent struct {
 
 type claudeEvent struct {
 	Type, Subtype, Model, Result string
-	SessionID                    string `json:"session_id"`
-	ParentToolID                 string `json:"parent_tool_use_id"`
-	IsError                      bool   `json:"is_error"`
+	SessionID                    string   `json:"session_id"`
+	ParentToolID                 string   `json:"parent_tool_use_id"`
+	PermissionMode               workMode `json:"permissionMode"`
+	IsError                      bool     `json:"is_error"`
 	Errors                       []string
 	Denials                      []json.RawMessage `json:"permission_denials"`
 	RequestID                    string            `json:"request_id"`
@@ -128,6 +129,9 @@ func (c *chat) startClaudeTurn(input string) {
 	if c.desiredModel != "" {
 		args = append(args, "--model="+c.desiredModel)
 	}
+	if mode := c.claudeModeFlag(); mode != "" {
+		args = append(args, mode)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd, err := claudeCommand(ctx, c.claudePath, args)
 	if err != nil {
@@ -161,7 +165,8 @@ func (c *chat) startClaudeTurn(input string) {
 	c.nextID++
 	prefix := fmt.Sprintf("claude-%d-", c.nextID)
 	c.appendClaudeMessage(prefix+"user", "user", input)
-	c.draft, c.cursor, c.scroll, c.working = nil, 0, 0, true
+	c.beginMode()
+	c.scroll, c.working = 0, true
 	c.notice, c.stopClaude = "", cancel
 	writer := json.NewEncoder(stdin)
 	interrupted := false
@@ -258,6 +263,9 @@ func (c *chat) startClaudeTurn(input string) {
 					}
 				}
 			}
+			if !interrupted && waitErr == nil && state.finished && c.lastTurnStatus == "completed" {
+				c.completedAt = time.Now()
+			}
 			if !c.used {
 				path := filepath.Join(c.home, "projects", core.EncodePath(c.project), c.threadID+".jsonl")
 				if _, err := os.Stat(path); err == nil {
@@ -316,7 +324,26 @@ func (c *chat) queueClaudePrompt(event claudeEvent, send func(map[string]any)) {
 	}
 	input, _ := json.MarshalIndent(request.Input, "", "  ")
 	detail := strings.TrimSpace(strings.Join([]string{request.ToolName, request.Title, request.Description, request.BlockedPath, string(input)}, "\n"))
-	c.queuePermission(id, detail, request.ToolName != "" && request.Input != nil, decide)
+	c.queuePermission(id, detail, request.ToolName != "" && request.Input != nil, claudeAutoEligible(request.ToolName, request.BlockedPath, request.Input), decide)
+}
+
+func claudeAutoEligible(tool, blockedPath string, input map[string]json.RawMessage) bool {
+	if blockedPath != "" {
+		return false
+	}
+	var field string
+	switch tool {
+	case "Bash", "PowerShell":
+		field = "command"
+	case "Edit", "MultiEdit", "Write":
+		field = "file_path"
+	case "NotebookEdit":
+		field = "notebook_path"
+	default:
+		return false
+	}
+	var target string
+	return json.Unmarshal(input[field], &target) == nil && strings.TrimSpace(target) != ""
 }
 
 type claudeTurn struct {
@@ -341,8 +368,12 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		if event.Subtype == "init" && event.Model != "" {
 			c.model = event.Model
 		}
+		if event.Subtype == "init" || event.Subtype == "status" {
+			c.recordClaudeMode(event.PermissionMode)
+		}
 	case "stream_event":
 		if event.Event.Delta.Type == "text_delta" {
+			c.lastActivity = time.Now()
 			id := t.textID(event.Event.Index)
 			if i, ok := c.itemIndex[id]; ok {
 				c.items[i].Text += event.Event.Delta.Text
@@ -351,6 +382,7 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 			}
 		}
 	case "assistant":
+		c.lastActivity = time.Now()
 		c.used = true
 		if event.Message.Model != "" && event.Message.Model != "<synthetic>" {
 			c.model = event.Message.Model
@@ -382,6 +414,7 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 			if part.Type != "tool_result" {
 				continue
 			}
+			c.lastActivity = time.Now()
 			if i, ok := c.itemIndex[part.ToolUseID]; ok {
 				var output string
 				if json.Unmarshal(part.Content, &output) != nil {

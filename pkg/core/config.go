@@ -20,6 +20,7 @@ type Config struct {
 
 // DisplayConfig contains display-related settings
 type DisplayConfig struct {
+	Fullscreen     *bool  `json:"fullscreen,omitempty"`
 	WorkspaceTheme string `json:"workspaceTheme,omitempty"`
 	DateFormat     string `json:"dateFormat"`   // "relative" or "absolute"
 	SizeUnit       string `json:"sizeUnit"`     // "auto", "KB", "MB"

@@ -61,7 +61,7 @@ func TestClaudeQuestionMultipleSelectionsAndCancellation(t *testing.T) {
 		}
 		values = append(values, string(raw))
 	}
-	c := &chat{}
+	c := &chat{autoApprove: true}
 	c.queueClaudePrompt(request, send)
 	c.handleKey(tcell.NewEventKey(tcell.KeyRune, ' ', 0))
 	c.handleKey(tcell.NewEventKey(tcell.KeyDown, 0, 0))
@@ -71,5 +71,78 @@ func TestClaudeQuestionMultipleSelectionsAndCancellation(t *testing.T) {
 	c.handleKey(tcell.NewEventKey(tcell.KeyEscape, 0, 0))
 	if len(c.prompts) != 0 || len(values) != 2 || !strings.Contains(values[0], `"Sections?":"Intro, Summary"`) || !strings.Contains(values[1], `"behavior":"deny"`) {
 		t.Fatalf("unexpected Claude replies: %v", values)
+	}
+}
+
+func TestAutoApproveToggleAppliesToPendingOperationInFocusedPane(t *testing.T) {
+	var sent bytes.Buffer
+	c := &chat{threadID: "thread", server: &appServer{writer: json.NewEncoder(&sent)}}
+	other := &chat{}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{c, other}}}
+	command := rpcMessage{ID: json.RawMessage(`1`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{
+		"threadId":"thread","command":"node --test","availableDecisions":["accept","decline"]
+	}`)}
+	network := rpcMessage{ID: json.RawMessage(`2`), Method: command.Method, Params: json.RawMessage(`{
+		"threadId":"thread","networkApprovalContext":{"host":"example.test","protocol":"https"},"availableDecisions":["accept","decline"]
+	}`)}
+	c.receive(network)
+	c.receive(command)
+	if len(c.prompts) != 2 || sent.Len() != 0 {
+		t.Fatal("operations should queue by default")
+	}
+	key := func(k tcell.Key) {
+		t.Helper()
+		if err := v.HandleEvent(tcell.NewEventKey(k, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toggle := func() {
+		key(tcell.KeyF1)
+		key(tcell.KeyUp)
+		key(tcell.KeyUp)
+		key(tcell.KeyEnter)
+	}
+	toggle()
+	if !c.autoApprove || other.autoApprove || len(c.prompts) != 1 || c.prompts[0].id != "2" ||
+		strings.TrimSpace(sent.String()) != `{"id":1,"result":{"decision":"accept"}}` {
+		t.Fatalf("only the focused pane's command may be approved, got %s", &sent)
+	}
+	sent.Reset()
+	command.ID = json.RawMessage(`3`)
+	c.receive(command)
+	if len(c.prompts) != 1 || strings.TrimSpace(sent.String()) != `{"id":3,"result":{"decision":"accept"}}` {
+		t.Fatalf("the next command should get a one-time approval: %s", &sent)
+	}
+	toggle()
+	command.ID = json.RawMessage(`4`)
+	c.receive(command)
+	if c.autoApprove || len(c.prompts) != 2 {
+		t.Fatal("disabling auto-approval should restore manual approval")
+	}
+}
+
+func TestClaudeAutoApprovalKeepsNonOperationPrompts(t *testing.T) {
+	var responses [][]byte
+	send := func(msg map[string]any) {
+		payload, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		responses = append(responses, payload)
+	}
+	c := &chat{autoApprove: true}
+	for _, raw := range []string{
+		`{"request_id":"command","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo example"}}}`,
+		`{"request_id":"plan","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{}}}`,
+	} {
+		var event claudeEvent
+		if err := json.Unmarshal([]byte(raw), &event); err != nil {
+			t.Fatal(err)
+		}
+		c.queueClaudePrompt(event, send)
+	}
+	if len(responses) != 1 || !bytes.Contains(responses[0], []byte(`"behavior":"allow"`)) ||
+		len(c.prompts) != 1 || c.prompts[0].id != "plan" {
+		t.Fatalf("expected automatic approval for the command and a pending Plan prompt, got %q", responses)
 	}
 }

@@ -1,7 +1,6 @@
 package codexchat
 
 import (
-	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -18,21 +17,7 @@ func (c *chat) render() {
 		c.draw(0, 0, width, local("Resize terminal · Esc to return", "请放大终端 · Esc 返回"), chartDim)
 		return
 	}
-	status := c.status()
-	header := c.agentKind().Label() + "  /  " + filepath.Base(c.project) + "  /  " + status.text
-	if c.model != "" {
-		header += "  /  " + c.model
-	}
-	if c.desiredModel != "" && c.desiredModel != c.model {
-		header += " → " + c.desiredModel
-	}
-	panelTitle := baseStyle.Foreground(status.color).Background(inkColor(ink.Surface)).Bold(true)
-	if pane, ok := c.screen.(*paneScreen); ok && pane.flashing {
-		panelTitle = selectedTab.Foreground(inkColor(ink.Highlight))
-	}
-	paintRow(c.screen, 0, 1, width, panelTitle)
-	c.draw(2, 1, width-4, header, panelTitle)
-	c.draw(2, 2, width-4, strings.Repeat("─", width-4), borderStyle)
+	c.renderStatusLine(width)
 	if len(c.prompts) > 0 {
 		c.renderPrompt(width, height)
 		return
@@ -41,20 +26,33 @@ func (c *chat) render() {
 	if height < 18 || width < 52 {
 		chartRows = 0
 	}
-	y := c.drawTokenChart(3, chartRows, width)
+	var lines []draftLine
+	var cursorRow int
+	compact := c.compactDraft()
+	inputRows := 3
+	if !compact {
+		lines, cursorRow = c.draftLines()
+		inputRows = min(len(lines), max(1, min(height/3, 6)))
+	}
+	inputTop := height - 2 - inputRows
+	y := c.drawTokenChart(3, min(chartRows, max(0, inputTop-7)), width)
 	if c.notice != "" {
 		c.draw(2, y, width-4, cleanLine(c.notice), baseStyle.Foreground(inkColor(ink.Warning)))
 		y++
 	}
 	c.draw(2, y, width-4, strings.Repeat("─", width-4), borderStyle)
-	c.renderTranscript(y+1, height-4, width)
-	c.draw(2, height-4, width-4, strings.Repeat("─", width-4), borderStyle)
-	c.renderInput(width, height-3)
+	c.renderTranscript(y+1, inputTop-1, width)
+	c.draw(2, inputTop-1, width-4, strings.Repeat("─", width-4), borderStyle)
+	if compact {
+		c.renderCompactDraft(width, inputTop)
+	} else {
+		c.renderInput(width, inputTop, inputRows, lines, cursorRow)
+	}
 	tools := local("F2 Show tool details", "F2 展开工具详情")
 	if c.showTools {
 		tools = local("F2 Hide tool details", "F2 收起工具详情")
 	}
-	c.draw(2, height-1, width-4, local("Ctrl+C Stop · Enter Send · ", "Ctrl+C 中断 · Enter 发送 · ")+tools+local(" · PgUp/Dn Scroll", " · PgUp/Dn 滚动"), chartDim)
+	c.draw(2, height-1, width-4, c.stopHint()+local(" · Enter Newline · Ctrl+Enter Send · Shift+Tab Mode · ", " · Enter 换行 · Ctrl+Enter 发送 · Shift+Tab 模式 · ")+tools+local(" · PgUp/Dn Scroll", " · PgUp/Dn 滚动"), chartDim)
 }
 
 func (c *chat) renderTranscript(top, bottom, width int) {
@@ -133,31 +131,6 @@ func (c *chat) formatItem(entry item, width int) (label, message string, style t
 		message = textwidth.Truncate(strings.Join(strings.Fields(message), " "), max(width-textwidth.StringWidth(label), 1))
 	}
 	return label, message, chartDim
-}
-
-func (c *chat) renderInput(width, y int) {
-	available := width - 7
-	start := c.cursor
-	cursorX := 0
-	for start > 0 {
-		cells := textwidth.StringWidth(string(c.draft[start-1]))
-		if cursorX+cells >= available {
-			break
-		}
-		cursorX += cells
-		start--
-	}
-	bg := ink.Surface
-	if pane, ok := c.screen.(*paneScreen); !ok || pane.focused {
-		bg = ink.Raised
-	}
-	style := baseStyle.Background(inkColor(bg))
-	paintRow(c.screen, 1, y, width-2, style)
-	c.draw(2, y, 2, "›", style.Foreground(inkColor(ink.Accent)).Bold(true))
-	c.draw(5, y, available, string(c.draft[start:]), style)
-	if c.ready {
-		c.screen.ShowCursor(5+cursorX, y)
-	}
 }
 
 func cleanLine(text string) string {

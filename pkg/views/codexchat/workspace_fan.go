@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
 	visual "github.com/will-to-meaning/terminal_visuals"
 )
@@ -17,12 +18,26 @@ type fanParent struct {
 func (v *workspaceView) rootMenuRows() []menuRow {
 	open, running := v.workspace.exitStatus()
 	empty := open == 0
+	canToggle := v.fanPane >= 0 && v.fanPane < open && !v.workspace.overview
+	state, mode := "", ""
+	if canToggle {
+		c := v.workspace.tabs[v.fanPane]
+		c.mu.Lock()
+		mode = c.nextMode().label()
+		state = local("Off", "关")
+		if c.autoApprove {
+			state = local("On", "开")
+		}
+		c.mu.Unlock()
+	}
 	return []menuRow{
 		{label: local("Theme", "主题"), detail: themeName(currentTheme)},
 		{label: local("Window model", "窗口模型"), disabled: empty},
 		{label: local("Open session", "打开会话")},
 		{label: local("Restart window", "重启窗口"), disabled: empty},
 		{label: local("Close window", "关闭窗口"), disabled: empty},
+		{label: local("Work mode", "工作模式"), detail: mode, disabled: !canToggle},
+		{label: local("Auto-approve operations", "自动同意操作"), detail: state, disabled: !canToggle},
 		{label: local("Close all windows and quit", "关闭所有窗口并退出"), disabled: running > 0},
 	}
 }
@@ -150,7 +165,7 @@ func (v *workspaceView) drawFan(area visual.FanRect, rows []menuRow, selected in
 		if rows[pos.Index].disabled {
 			fg = ink.Muted
 		}
-		fg = visual.Mix(ink.Background, fg, strength)
+		fg = visual.Mix(ink.Background, fg, math.Sqrt(strength))
 		if pos.Distance == 0 && !closing && !muted && !v.workspace.motionOff && elapsed >= visual.FanOpenDuration(len(rows)) && !rows[pos.Index].disabled {
 			band := (visual.Sweep{Duration: 900 * time.Millisecond, Radius: 2.2}).Loop(elapsed-visual.FanOpenDuration(len(rows)), 750*time.Millisecond, labelWidth)
 			x := pos.X
@@ -187,7 +202,6 @@ func (v *workspaceView) shadeFan(area visual.FanRect, labels []string, strength 
 	if strength <= 0 {
 		return
 	}
-	const feather = 3.0
 	middle := area.Y + area.Height/2
 	left, right, top, bottom := area.X+9, area.X+9, middle, middle
 	for selected := range labels {
@@ -198,17 +212,35 @@ func (v *workspaceView) shadeFan(area visual.FanRect, labels []string, strength 
 			bottom = max(bottom, pos.Y)
 		}
 	}
+	// Reserve a clear row around the labels before the feathered edge begins.
 	regions := []visual.FanRect{
-		{X: left, Y: top, Width: right - left, Height: bottom - top + 1},
+		{X: left - 3, Y: top - 1, Width: right - left + 7, Height: bottom - top + 3},
 		{X: area.X + 1, Y: middle, Width: 7, Height: 1},
 	}
-	for y := max(area.Y, top-3); y < min(area.Y+area.Height, bottom+4); y++ {
-		for x := area.X + 1; x < min(area.X+area.Width, right+6); {
+	v.shadeRegions(area, regions, strength, 5)
+}
+
+func (v *workspaceView) shadeRegions(area visual.FanRect, regions []visual.FanRect, strength, feather float64) {
+	left, right := area.X+area.Width, area.X
+	top, bottom := area.Y+area.Height, area.Y
+	for _, region := range regions {
+		left, right = min(left, region.X), max(right, region.X+region.Width)
+		top, bottom = min(top, region.Y), max(bottom, region.Y+region.Height)
+	}
+	margin := int(math.Ceil(feather))
+	for y := max(area.Y, top-margin); y < min(area.Y+area.Height, bottom+margin); y++ {
+		for x := max(area.X+1, left-2*margin); x < min(area.X+area.Width, right+2*margin); {
 			r, comb, style, cells := v.screen.GetContent(x, y)
 			amount := visual.Feather(x, y, regions, feather) * strength
 			if amount > 0 && r != 0 && x+max(cells, 1) <= area.X+area.Width {
 				fg, bg, _ := style.Decompose()
 				style = style.Foreground(dimColor(fg, ink.Text, 1-amount)).Background(dimColor(bg, ink.Background, 1-amount))
+				if underline := style.GetUnderlineColor(); underline != tcell.ColorDefault {
+					style = style.Underline(dimColor(underline, ink.Text, 1-amount))
+				}
+				if amount >= 1 {
+					style = style.Underline(false)
+				}
 				v.screen.SetContent(x, y, r, comb, style)
 			}
 			x += max(cells, 1)

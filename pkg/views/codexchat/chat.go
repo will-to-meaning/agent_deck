@@ -44,42 +44,53 @@ type turn struct {
 }
 
 type chat struct {
-	mu                 sync.Mutex
-	screen             tcell.Screen
-	server             *appServer
-	kind               core.SourceKind
-	claudePath         string
-	stopClaude         context.CancelFunc
-	interruptClaude    func()
-	wakeClaude         func()
-	home               string
-	project, sessionID string
-	threadID, model    string
-	modelProvider      string
-	desiredModel       string
-	models             []string
-	turnID, notice     string
-	ready, working     bool
-	interruptPending   bool
-	connecting, used   bool
-	keepItems          bool
-	lastTurnStatus     string
-	closed             bool
-	showTools          bool
-	revealTool         bool
-	chartCollapsed     bool
-	chart              tokenHistory
-	items              []item
-	itemIndex          map[string]int
-	requests           map[string]string
-	nextID             int
-	prompts            []sessionPrompt
-	asyncSeen          map[string]bool
-	asyncReplies       []codexAsyncReply
-	asyncReplyRequest  string
-	asyncRetryAfter    string
-	draft              []rune
-	cursor, scroll     int
+	mu                  sync.Mutex
+	screen              tcell.Screen
+	server              *appServer
+	kind                core.SourceKind
+	claudePath          string
+	stopClaude          context.CancelFunc
+	interruptClaude     func()
+	wakeClaude          func()
+	home                string
+	project, sessionID  string
+	threadID, model     string
+	modelProvider       string
+	reasoningEffort     *string
+	modeOverride        workMode
+	modeReported        workMode
+	modeAtStart         workMode
+	runningMode         workMode
+	desiredModel        string
+	pendingModel        string
+	restartAfterConnect bool
+	models              []string
+	turnID, notice      string
+	ready, working      bool
+	interruptPending    bool
+	connecting, used    bool
+	keepItems           bool
+	lastTurnStatus      string
+	lastSubmittedTask   string
+	lastActivity        time.Time
+	completedAt         time.Time
+	closed              bool
+	showTools           bool
+	autoApprove         bool
+	revealTool          bool
+	chartCollapsed      bool
+	chart               tokenHistory
+	items               []item
+	itemIndex           map[string]int
+	requests            map[string]string
+	nextID              int
+	prompts             []sessionPrompt
+	asyncSeen           map[string]bool
+	asyncReplies        []codexAsyncReply
+	asyncReplyRequest   string
+	asyncRetryAfter     string
+	draft               []rune
+	cursor, scroll      int
 }
 
 func (c *chat) agentKind() core.SourceKind {
@@ -169,9 +180,11 @@ func (c *chat) response(msg rpcMessage) {
 		}
 	case "thread/start", "thread/resume":
 		var result struct {
-			Thread        struct{ ID string } `json:"thread"`
-			Model         string              `json:"model"`
-			ModelProvider string              `json:"modelProvider"`
+			Thread            struct{ ID string }     `json:"thread"`
+			Model             string                  `json:"model"`
+			ModelProvider     string                  `json:"modelProvider"`
+			ReasoningEffort   *string                 `json:"reasoningEffort"`
+			CollaborationMode struct{ Mode workMode } `json:"collaborationMode"`
 		}
 		if json.Unmarshal(msg.Result, &result) != nil || result.Thread.ID == "" {
 			c.notice = local("Codex did not return a session ID", "Codex 未返回会话 ID")
@@ -180,6 +193,8 @@ func (c *chat) response(msg rpcMessage) {
 		}
 		c.threadID, c.model = result.Thread.ID, result.Model
 		c.modelProvider = result.ModelProvider
+		c.reasoningEffort = result.ReasoningEffort
+		c.modeReported = result.CollaborationMode.Mode
 		c.used = method == "thread/resume"
 		if c.used && !c.keepItems {
 			c.request("thread/turns/list", map[string]any{"threadId": c.threadID, "limit": 10, "sortDirection": "desc", "itemsView": "full"})
@@ -255,11 +270,13 @@ func (c *chat) receive(msg rpcMessage) {
 		total := params.TokenUsage.Total
 		c.chart.record(core.CodexTokenSample{At: time.Now(), Input: total.Input, Output: total.Output})
 	case "item/started", "item/completed":
+		c.lastActivity = time.Now()
 		c.saveItem(params.Item)
 		if msg.Method == "item/completed" && params.Item.Delivery == "async" {
 			c.queueCodexAsyncQuestions(params.Item)
 		}
 	case "item/agentMessage/delta", "item/commandExecution/outputDelta":
+		c.lastActivity = time.Now()
 		if index, ok := c.itemIndex[params.ItemID]; ok {
 			if msg.Method == "item/agentMessage/delta" {
 				c.items[index].Text += params.Delta
@@ -272,6 +289,9 @@ func (c *chat) receive(msg rpcMessage) {
 		c.flushInterrupt()
 		c.sendCodexAsyncReply()
 	case "turn/completed":
+		if c.working && params.Turn.Status == "completed" {
+			c.completedAt = time.Now()
+		}
 		c.turnID, c.working = "", false
 		c.interruptPending = false
 		c.lastTurnStatus = params.Turn.Status
@@ -349,7 +369,8 @@ func (c *chat) queueApproval(msg rpcMessage) {
 			}
 		}
 	}
-	c.queuePermission(string(msg.ID), strings.TrimSpace(strings.Join(details, "\n")), accept && hasTarget, func(allowed bool) {
+	oneTimeOperation := params.Network == nil && params.Root == ""
+	c.queuePermission(string(msg.ID), strings.TrimSpace(strings.Join(details, "\n")), accept && hasTarget, oneTimeOperation, func(allowed bool) {
 		decision := "cancel"
 		if allowed {
 			decision = "accept"
@@ -383,7 +404,22 @@ func (c *chat) interrupt() bool {
 }
 
 func (c *chat) handleKey(event *tcell.EventKey) {
-	if event.Key() == tcell.KeyF9 || event.Key() == tcell.KeyCtrlC {
+	if event.Key() == tcell.KeyF9 {
+		if c.canContinue() {
+			instruction := local(
+				"Continue the interrupted task. Check what already completed and carry out the remaining steps.",
+				"请继续被中断的任务。先检查已经完成的步骤，再完成剩下的步骤。",
+			)
+			if c.lastSubmittedTask != "" {
+				instruction += "\n\n" + local("Original request:", "原始请求：") + "\n" + c.lastSubmittedTask
+			}
+			c.startTurn(instruction)
+		} else {
+			c.interrupt()
+		}
+		return
+	}
+	if event.Key() == tcell.KeyCtrlC {
 		c.interrupt()
 		return
 	}
@@ -402,10 +438,8 @@ func (c *chat) handleKey(event *tcell.EventKey) {
 		c.cursor = max(c.cursor-1, 0)
 	case tcell.KeyRight:
 		c.cursor = min(c.cursor+1, len(c.draft))
-	case tcell.KeyHome:
-		c.cursor = 0
-	case tcell.KeyEnd:
-		c.cursor = len(c.draft)
+	case tcell.KeyUp, tcell.KeyDown, tcell.KeyHome, tcell.KeyEnd:
+		c.moveDraftCursor(event.Key(), event.Modifiers())
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if c.cursor > 0 {
 			c.draft = slices.Delete(c.draft, c.cursor-1, c.cursor)
@@ -416,18 +450,52 @@ func (c *chat) handleKey(event *tcell.EventKey) {
 			c.draft = slices.Delete(c.draft, c.cursor, c.cursor+1)
 		}
 	case tcell.KeyRune:
-		c.draft = slices.Insert(c.draft, c.cursor, event.Rune())
-		c.cursor++
+		c.insertDraft(event.Rune())
+	case tcell.KeyTab:
+		c.insertDraft('\t')
+	case tcell.KeyCtrlJ:
+		c.insertDraft('\n')
 	case tcell.KeyEnter:
-		if input := strings.TrimSpace(string(c.draft)); c.ready && !c.working && input != "" {
-			if c.agentKind() == core.SourceClaude {
-				c.startClaudeTurn(input)
-				return
-			}
-			c.notice = ""
-			if c.request("turn/start", c.codexInput(input)) {
-				c.draft, c.cursor, c.scroll, c.working = nil, 0, 0, true
-			}
+		if event.Modifiers()&tcell.ModCtrl != 0 {
+			c.sendDraft()
+		} else {
+			c.insertDraft('\n')
 		}
 	}
+}
+
+func (c *chat) canContinue() bool {
+	return c.ready && !c.working && len(c.prompts) == 0 && c.lastTurnStatus == "interrupted"
+}
+
+func (c *chat) stopHint() string {
+	if c.canContinue() {
+		return local("F9 Continue", "F9 继续")
+	}
+	return local("F9 Stop", "F9 中断")
+}
+
+func (c *chat) sendDraft() {
+	input := string(c.draft)
+	if c.startTurn(input) {
+		c.lastSubmittedTask = input
+		c.draft, c.cursor = nil, 0
+	}
+}
+
+func (c *chat) startTurn(input string) bool {
+	if !c.ready || c.working || strings.TrimSpace(input) == "" {
+		return false
+	}
+	if c.agentKind() == core.SourceClaude {
+		c.startClaudeTurn(input)
+		return c.working
+	}
+	c.notice = ""
+	if !c.request("turn/start", c.codexTurnInput(input)) {
+		return false
+	}
+	c.beginMode()
+	c.scroll, c.working = 0, true
+	return true
 }

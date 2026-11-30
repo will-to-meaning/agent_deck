@@ -27,11 +27,12 @@ const (
 	menuNone menuKind = iota
 	menuRoot
 	menuTheme
-	menuModelWindow
+	menuModelScope
 	menuModel
 	menuModelText
 	menuRestart
 	menuCloseWindow
+	menuMode
 )
 
 const (
@@ -40,17 +41,20 @@ const (
 	rootSessions
 	rootRestart
 	rootClose
+	rootMode
+	rootAutoApprove
 	rootCloseAll
 )
 
 type workspaceMenu struct {
-	kind     menuKind
-	list     visual.OptionList
-	window   int
-	input    []rune
-	flashAt  time.Time
-	openedAt time.Time
-	notice   string
+	kind      menuKind
+	list      visual.OptionList
+	allModels bool
+	window    int
+	input     []rune
+	flashAt   time.Time
+	openedAt  time.Time
+	notice    string
 }
 
 type menuRow struct {
@@ -74,10 +78,15 @@ func (w *workspace) restart(index int) bool {
 	c := &chat{
 		kind: old.kind, project: old.project, home: old.home, sessionID: id,
 		model: old.model, desiredModel: old.desiredModel, models: old.models, modelProvider: old.modelProvider,
-		connecting: true, keepItems: true, lastTurnStatus: old.lastTurnStatus,
+		modeOverride: old.modeOverride, modeReported: old.modeReported,
+		connecting: true, keepItems: true, lastTurnStatus: old.lastTurnStatus, lastSubmittedTask: old.lastSubmittedTask,
 		showTools: old.showTools, chartCollapsed: old.chartCollapsed, chart: old.chart,
-		items: old.items, itemIndex: old.itemIndex, requests: make(map[string]string),
+		autoApprove: old.autoApprove,
+		items:       old.items, itemIndex: old.itemIndex, requests: make(map[string]string),
 		draft: old.draft, cursor: old.cursor, scroll: old.scroll,
+	}
+	if old.pendingModel != "" {
+		c.desiredModel = old.pendingModel
 	}
 	if c.desiredModel == "" {
 		c.desiredModel = c.model
@@ -145,7 +154,7 @@ func (v *workspaceView) closeMenu() {
 func (v *workspaceView) previewWindow() int {
 	var index int
 	switch v.menu.kind {
-	case menuModelWindow, menuRestart, menuCloseWindow:
+	case menuRestart, menuCloseWindow:
 		index = v.menu.list.Selected
 	case menuModel, menuModelText:
 		index = v.menu.window
@@ -163,6 +172,12 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 	switch v.menu.kind {
 	case menuRoot:
 		return local("Workspace options", "工作区选项"), v.rootMenuRows()
+	case menuMode:
+		var rows []menuRow
+		for _, mode := range w.tabs[v.fanPane].availableModes() {
+			rows = append(rows, menuRow{label: mode.label()})
+		}
+		return local("Work mode", "工作模式"), rows
 	case menuTheme:
 		var rows []menuRow
 		for _, theme := range visual.Themes() {
@@ -173,7 +188,9 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 			rows = append(rows, row)
 		}
 		return local("Theme", "主题"), rows
-	case menuModelWindow, menuRestart, menuCloseWindow:
+	case menuModelScope:
+		return local("Window model", "窗口模型"), []menuRow{{label: local("Current window", "当前窗口"), disabled: v.fanPane < 0}, {label: local("All windows", "所有窗口")}}
+	case menuRestart, menuCloseWindow:
 		rows := make([]menuRow, 0, len(w.tabs))
 		for i, c := range w.tabs {
 			c.mu.Lock()
@@ -185,10 +202,7 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 		if v.menu.kind == menuRestart {
 			return local("Restart a window", "选择要重启的窗口"), rows
 		}
-		if v.menu.kind == menuCloseWindow {
-			return local("Close window", "关闭窗口"), rows
-		}
-		return local("Select a window", "选择要修改模型的窗口"), rows
+		return local("Close window", "关闭窗口"), rows
 	case menuModel, menuModelText:
 		c := w.tabs[v.menu.window]
 		c.mu.Lock()
@@ -199,7 +213,7 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 		}
 		rows := []menuRow{{label: local("Enter a model ID…", "手动输入模型 ID…")}}
 		models := slices.Clone(c.models)
-		for _, id := range []string{c.model, c.desiredModel} {
+		for _, id := range []string{c.model, c.pendingModel} {
 			if id != "" && !slices.Contains(models, id) {
 				models = append(models, id)
 			}
@@ -209,7 +223,7 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 			switch {
 			case id == c.model:
 				detail = local("Current", "当前")
-			case id == c.desiredModel:
+			case id == c.pendingModel:
 				detail = local("Pending restart", "待重启")
 			}
 			rows = append(rows, menuRow{label: id, detail: detail})
@@ -282,6 +296,8 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				m.notice = local("Open a session first.", "请先打开一个会话。")
 				if i == rootCloseAll {
 					m.notice = closeAllBlocked()
+				} else if i == rootAutoApprove && len(w.tabs) > 0 {
+					m.notice = local("Focus a window with F4 or F5.", "请按 F4 或 F5 选中一个窗口。")
 				}
 			}
 			return nil
@@ -293,7 +309,11 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				v.themeBefore = currentTheme
 				v.pushMenu(menuTheme, slices.IndexFunc(visual.Themes(), func(t visual.Theme) bool { return t.ID == currentTheme }))
 			case rootModel:
-				v.pushMenu(menuModelWindow, w.active)
+				scope := 0
+				if v.fanPane < 0 {
+					scope = 1
+				}
+				v.pushMenu(menuModelScope, scope)
 			case rootSessions:
 				source := core.CurrentSource()
 				home, kind := source.Dir(), source.Kind()
@@ -311,13 +331,32 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				} else {
 					v.closeSelectedWindow(v.fanPane)
 				}
+			case rootAutoApprove:
+				c := w.tabs[v.fanPane]
+				c.mu.Lock()
+				c.toggleAutoApprove()
+				c.mu.Unlock()
+				v.closeMenu()
+			case rootMode:
+				c := w.tabs[v.fanPane]
+				c.mu.Lock()
+				selected := slices.Index(c.availableModes(), c.nextMode())
+				c.mu.Unlock()
+				v.pushMenu(menuMode, max(0, selected))
 			case rootCloseAll:
+				w.beforeCloseAll = w.snapshot()
 				v.closeMenu()
 				v.fanClosedAt = time.Time{}
 				v.closingAll = true
 				w.overview = false
 				return v.advanceCloseAll()
 			}
+		case menuMode:
+			c := w.tabs[v.fanPane]
+			c.mu.Lock()
+			c.modeOverride = c.availableModes()[i]
+			c.mu.Unlock()
+			v.closeMenu()
 		case menuTheme:
 			id := visual.Themes()[i].ID
 			applyTheme(id)
@@ -326,8 +365,8 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				v.message = err.Error()
 			}
 			v.popMenu()
-		case menuModelWindow:
-			c := w.tabs[i]
+		case menuModelScope:
+			c := w.tabs[w.active]
 			c.mu.Lock()
 			if c.ready && c.server != nil && len(c.models) == 0 {
 				params := map[string]any{"limit": 100}
@@ -338,12 +377,14 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			}
 			c.mu.Unlock()
 			v.pushMenu(menuModel, 0)
-			v.menu.window = i
+			v.menu.window = w.active
+			v.menu.allModels = i == 1
 		case menuModel:
 			if i == 0 {
-				window := m.window
+				window, all := m.window, m.allModels
 				v.pushMenu(menuModelText, 0)
 				v.menu.window = window
+				v.menu.allModels = all
 			} else {
 				v.stageModel(m.window, rows[i].label)
 			}
@@ -362,14 +403,26 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 }
 
 func (v *workspaceView) stageModel(index int, id string) {
-	c := v.workspace.tabs[index]
-	c.mu.Lock()
-	c.desiredModel = id
-	c.mu.Unlock()
-	if len(v.fanTrail) > 0 {
-		v.fanTrail = v.fanTrail[:1]
-		v.fanTrail[0].menu.list.Selected = rootRestart
+	w := v.workspace
+	active, overview := w.active, w.overview
+	all := v.menu.allModels
+	v.closeMenu()
+	deferred := 0
+	for i, c := range w.tabs {
+		if !all && i != index {
+			continue
+		}
+		c.mu.Lock()
+		c.pendingModel = id
+		c.restartAfterConnect = c.connecting && !c.busy()
+		c.mu.Unlock()
+		if !w.restart(i) {
+			deferred++
+		}
 	}
-	v.openMenu(menuRestart, index)
-	v.menu.notice = local("Model saved. Restart this window to apply it.", "模型已设置。重启此窗口后生效。")
+	w.active, w.overview = active, overview
+	if deferred > 0 {
+		v.modelToast = fmt.Sprintf(local("%d window(s): model applies on restart", "%d 个窗口将在下次重启时应用新模型"), deferred)
+		v.modelToastUntil = time.Now().Add(time.Second)
+	}
 }

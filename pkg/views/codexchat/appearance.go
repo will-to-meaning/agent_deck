@@ -50,11 +50,21 @@ func inkColor(color visual.RGB) tcell.Color { return tcell.NewHexColor(int32(col
 
 func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 	v.stopFrame()
+	if left := time.Until(v.modelToastUntil); left > 0 {
+		delay := left
+		if !v.workspace.motionOff {
+			delay = min(delay, 30*time.Millisecond)
+		}
+		v.frameTimer = time.AfterFunc(delay, v.workspace.wake)
+		return
+	}
 	if v.workspace.motionOff {
 		return
 	}
 	var delay time.Duration
 	switch {
+	case v.ctrlHintReady && len(v.workspace.tabs) > 1 && v.menu.kind == menuNone && !v.closingAll:
+		delay = 40 * time.Millisecond
 	case v.motion != nil:
 		delay = 16 * time.Millisecond
 	case v.closingAll:
@@ -64,6 +74,8 @@ func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 	case len(v.workspace.tabs) == 0:
 		delay = 180 * time.Millisecond
 	case v.previewWindow() >= 0 && time.Since(v.menu.flashAt) < 640*time.Millisecond:
+		delay = 40 * time.Millisecond
+	case v.statusAnimating:
 		delay = 40 * time.Millisecond
 	case !v.workspace.overview && elapsed < focusSweep.Duration:
 		delay = 40 * time.Millisecond
@@ -94,7 +106,7 @@ func (v *workspaceView) drawPaneFrame(bounds paneBounds, focused, flashing bool,
 	set := func(x, y, i int, r rune) { v.screen.SetContent(bounds.x+x, bounds.y+y, r, nil, style(i)) }
 	topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical := '┌', '┐', '└', '┘', '─', '│'
 	if focused {
-		topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical = '┏', '┓', '┗', '┛', '━', '┃'
+		topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical = '╭', '╮', '╰', '╯', '─', '│'
 	}
 	for x := 1; x < w-1; x++ {
 		set(x, 0, x, horizontal)
@@ -124,43 +136,6 @@ func (v *workspaceView) elapsed() time.Duration {
 	return time.Since(v.focusSince)
 }
 
-func (v *workspaceView) drawPaneRule(p *paneScreen, elapsed time.Duration) {
-	if !p.focused {
-		textwidth.Draw(p, 0, 0, strings.Repeat("─", p.width), borderStyle)
-		return
-	}
-	band := focusSweep.At(elapsed, p.width)
-	rest := visual.Mix(ink.Border, ink.Accent, 0.57)
-	for x := range p.width {
-		color := visual.Mix(rest, ink.Highlight, band.Strength(x))
-		if p.flashing {
-			color = ink.Highlight
-		}
-		p.SetContent(x, 0, '━', nil, baseStyle.Foreground(inkColor(color)))
-	}
-}
-
-func (v *workspaceView) drawTabText(x, width int, label string, active bool, elapsed time.Duration) {
-	style := chartDim
-	if active {
-		style = selectedTab
-	}
-	textwidth.Draw(v.screen, x, 1, textwidth.PadRight(textwidth.Truncate(label, width), width), style)
-	if !active {
-		return
-	}
-	band := (visual.Sweep{Duration: focusSweep.Duration, Radius: 4}).At(elapsed, width)
-	for col := 0; col < width; {
-		r, comb, _, cells := v.screen.GetContent(x+col, 1)
-		if strength := band.Strength(col); strength > 0 {
-			fg := inkColor(visual.Mix(ink.Accent, ink.Highlight, strength))
-			bg := inkColor(visual.Mix(ink.Selection, ink.Raised, strength*0.32))
-			v.screen.SetContent(x+col, 1, r, comb, style.Foreground(fg).Background(bg))
-		}
-		col += max(cells, 1)
-	}
-}
-
 func (v *workspaceView) renderEmpty(width, height int, elapsed time.Duration) {
 	screen := v.screen
 	textwidth.Draw(screen, 2, 0, local("Agent Workspace", "Agent 工作区"), focusStyle)
@@ -185,7 +160,11 @@ func (v *workspaceView) renderEmpty(width, height int, elapsed time.Duration) {
 	for row, line := range catalog {
 		textwidth.Draw(screen, x+3, y+1+row, textwidth.Truncate(line, w-6), style)
 	}
-	textwidth.Draw(screen, 2, height-1, local("F1 Options · Alt+M Motion · Esc Back", "F1 选项 · Alt+M 动效 · Esc 返回"), chartDim)
+	footer := local("F1 Options · Alt+M Motion · Esc Back", "F1 选项 · Alt+M 动效 · Esc 返回")
+	if v.message != "" {
+		footer = v.message
+	}
+	textwidth.Draw(screen, 2, height-1, textwidth.Truncate(footer, width-4), chartDim)
 }
 
 func paintRow(screen tcell.Screen, x, y, width int, style tcell.Style) {

@@ -24,6 +24,7 @@ type sessionPrompt struct {
 	id, title, detail string
 	questions         []promptQuestion
 	reply             func(map[string][]string)
+	autoAccept        func()
 	answers           map[string][]string
 	page, choice      int
 	line              int
@@ -36,18 +37,42 @@ func (c *chat) removePrompt(id string) {
 	c.prompts = slices.DeleteFunc(c.prompts, func(p sessionPrompt) bool { return p.id == id })
 }
 
-func (c *chat) queuePermission(id, detail string, allow bool, reply func(bool)) {
+func (c *chat) queuePermission(id, detail string, allow, autoEligible bool, reply func(bool)) {
+	var autoAccept func()
+	if allow && autoEligible {
+		autoAccept = func() { reply(true) }
+		if c.autoApprove {
+			autoAccept()
+			return
+		}
+	}
 	question := promptQuestion{ID: "decision", Options: []promptOption{{Label: local("Decline", "拒绝")}}}
 	if allow {
 		question.Options = append([]promptOption{{Label: local("Allow once", "允许本次")}}, question.Options...)
 	}
 	c.prompts = append(c.prompts, sessionPrompt{
 		id: id, title: local("Approval required", "请求审批"), detail: detail,
-		questions: []promptQuestion{question}, choice: len(question.Options) - 1,
+		questions: []promptQuestion{question}, choice: len(question.Options) - 1, autoAccept: autoAccept,
 		reply: func(answers map[string][]string) {
 			reply(allow && slices.Equal(answers[question.ID], []string{question.Options[0].Label}))
 		},
 	})
+}
+
+func (c *chat) toggleAutoApprove() {
+	c.autoApprove = !c.autoApprove
+	if !c.autoApprove {
+		return
+	}
+	for {
+		index := slices.IndexFunc(c.prompts, func(p sessionPrompt) bool { return p.autoAccept != nil })
+		if index < 0 {
+			return
+		}
+		accept := c.prompts[index].autoAccept
+		c.prompts = slices.Delete(c.prompts, index, index+1)
+		accept()
+	}
 }
 
 func (c *chat) queueCodexQuestions(msg rpcMessage) {
@@ -262,5 +287,5 @@ func (c *chat) renderPrompt(width, height int) {
 	} else if len(lines) > rows {
 		hint += " · PgUp/Dn"
 	}
-	c.draw(2, height-1, width-4, hint, style)
+	c.draw(2, height-1, width-4, c.stopHint()+" · "+hint, style)
 }
