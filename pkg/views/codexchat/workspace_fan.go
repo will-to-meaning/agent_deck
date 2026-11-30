@@ -141,7 +141,10 @@ func (v *workspaceView) drawFan(area visual.FanRect, level fanLevel, elapsed tim
 	frame := visual.FanAt(len(level.rows), elapsed, closing)
 	layout := level.layout
 	if !muted && frame.Shade > 0 {
-		v.shadeRegions(area, layout.ShadeRegions(), frame.Shade, visual.FanFeather)
+		regions := layout.ShadeRegions()
+		v.shadeCells(area, regions, frame.Shade, visual.FanFeather, func(x, y int) float64 {
+			return visual.FanShade(x, y, area, regions)
+		})
 	}
 	accent := baseStyle.Foreground(inkColor(ink.Accent))
 	for _, cell := range layout.Connector[:frame.ConnectorCells(layout)] {
@@ -196,6 +199,12 @@ func (v *workspaceView) fanArea(width, height int) visual.FanRect {
 }
 
 func (v *workspaceView) shadeRegions(area visual.FanRect, regions []visual.FanRect, strength, feather float64) {
+	v.shadeCells(area, regions, strength, feather, func(x, y int) float64 {
+		return visual.Feather(x, y, regions, feather)
+	})
+}
+
+func (v *workspaceView) shadeCells(area visual.FanRect, regions []visual.FanRect, strength, feather float64, opacity func(x, y int) float64) {
 	left, right := area.X+area.Width, area.X
 	top, bottom := area.Y+area.Height, area.Y
 	for _, region := range regions {
@@ -206,7 +215,7 @@ func (v *workspaceView) shadeRegions(area visual.FanRect, regions []visual.FanRe
 	for y := max(area.Y, top-margin); y < min(area.Y+area.Height, bottom+margin); y++ {
 		for x := max(area.X+1, left-2*margin); x < min(area.X+area.Width, right+2*margin); {
 			r, comb, style, cells := v.screen.GetContent(x, y)
-			amount := visual.Feather(x, y, regions, feather) * strength
+			amount := opacity(x, y) * strength
 			if amount > 0 && r != 0 && x+max(cells, 1) <= area.X+area.Width {
 				fg, bg, _ := style.Decompose()
 				style = style.Foreground(dimColor(fg, ink.Text, 1-amount)).Background(dimColor(bg, ink.Background, 1-amount))
