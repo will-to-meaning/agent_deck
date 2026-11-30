@@ -36,6 +36,9 @@ func newExitPopup() *exitPopup {
 }
 
 func (p exitPopup) refreshInterval(idle time.Duration) time.Duration {
+	if p.animated && time.Since(p.openedAt) < visual.DialogOpenDuration {
+		return 16 * time.Millisecond
+	}
 	if p.animated && time.Since(p.focusAt) < visual.ButtonSweepDuration {
 		return 33 * time.Millisecond
 	}
@@ -53,7 +56,9 @@ func (p *exitPopup) handle(key string, running int) exitAction {
 		if running == 0 {
 			p.direct = !p.direct
 			p.focusAt = time.Now()
-			p.openedAt = p.focusAt.Add(-visual.DialogOpenDuration)
+			if p.focusAt.Sub(p.openedAt) < visual.DialogOpenDuration {
+				p.openedAt = p.focusAt.Add(-visual.DialogOpenDuration)
+			}
 		}
 	case "enter":
 		if p.direct {
@@ -101,24 +106,74 @@ func dialogTruncate(text string, width int) string {
 }
 
 func (p exitPopup) overlay(background string, width, height, open, running int) string {
+	if width < 1 || height < 1 {
+		return background
+	}
+	type cell struct {
+		glyph string
+		style visual.DialogStyle
+	}
+	type row struct {
+		x     int
+		cells []cell
+	}
 	lines := strings.Split(background, "\n")
+	rows := make([]row, height)
 	p.dialog(time.Now(), open, running).Draw(width, height, exitPalette(), textwidth.StringWidth, dialogTruncate, func(x, y int, text string, style visual.DialogStyle) {
 		if text == "" {
 			return
 		}
-		for y >= len(lines) {
+		r := &rows[y]
+		if r.cells == nil {
+			// The dialog paints the entire panel row before painting labels over it.
+			r.x = x
+			r.cells = make([]cell, textwidth.StringWidth(text))
+		}
+		col := x - r.x
+		for _, ch := range text {
+			glyph := string(ch)
+			cells := textwidth.StringWidth(glyph)
+			if cells == 0 {
+				continue
+			}
+			r.cells[col] = cell{glyph, style}
+			clear(r.cells[col+1 : col+cells])
+			col += cells
+		}
+	})
+	for y, row := range rows {
+		if row.cells == nil {
+			continue
+		}
+		for len(lines) <= y {
 			lines = append(lines, "")
 		}
-		left := ansi.Cut(lines[y], 0, x)
-		right := ansi.Cut(lines[y], x+textwidth.StringWidth(text), width)
-		fg, bg := uint32(style.Foreground), uint32(style.Background)
-		bold := ""
-		if style.Bold {
-			bold = "1;"
+		left := ansi.Cut(lines[y], 0, row.x)
+		right := ansi.Cut(lines[y], row.x+len(row.cells), width)
+		var result strings.Builder
+		result.WriteString(left)
+		result.WriteString(strings.Repeat(" ", max(row.x-ansi.StringWidth(left), 0)))
+		var previous visual.DialogStyle
+		hasStyle := false
+		for _, cell := range row.cells {
+			if cell.glyph == "" {
+				continue
+			}
+			if !hasStyle || previous != cell.style {
+				fg, bg := uint32(cell.style.Foreground), uint32(cell.style.Background)
+				bold := "22"
+				if cell.style.Bold {
+					bold = "1"
+				}
+				fmt.Fprintf(&result, "\033[%s;38;2;%d;%d;%d;48;2;%d;%d;%dm", bold, fg>>16, fg>>8&255, fg&255, bg>>16, bg>>8&255, bg&255)
+				previous, hasStyle = cell.style, true
+			}
+			result.WriteString(cell.glyph)
 		}
-		color := fmt.Sprintf("\033[%s38;2;%d;%d;%d;48;2;%d;%d;%dm", bold, fg>>16, fg>>8&255, fg&255, bg>>16, bg>>8&255, bg&255)
-		lines[y] = left + strings.Repeat(" ", max(x-ansi.StringWidth(left), 0)) + color + text + "\033[0m" + right
-	})
+		result.WriteString("\033[0m")
+		result.WriteString(right)
+		lines[y] = result.String()
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -139,14 +194,18 @@ func confirmExitOnScreen(screen *transition.Offscreen, view views.View) exitActi
 	popup := newExitPopup()
 	keys := map[tcell.Key]string{tcell.KeyEscape: "esc", tcell.KeyLeft: "left", tcell.KeyRight: "right",
 		tcell.KeyUp: "up", tcell.KeyDown: "down", tcell.KeyTab: "tab", tcell.KeyEnter: "enter"}
+	needsBackdrop := true
 	for {
 		open, running := codexchat.ExitStatus()
 		if open == 0 {
 			return exitConfirm
 		}
-		screen.Hold = true
-		view.Render()
-		screen.Hold = false
+		if needsBackdrop {
+			screen.Hold = true
+			view.Render()
+			screen.Hold = false
+			needsBackdrop = false
+		}
 		popup.draw(screen, open, running)
 		timer := time.AfterFunc(popup.refreshInterval(200*time.Millisecond), func() {
 			_ = screen.PostEvent(tcell.NewEventInterrupt(exitRefresh{}))
@@ -166,7 +225,10 @@ func confirmExitOnScreen(screen *transition.Offscreen, view views.View) exitActi
 				_ = view.HandleEvent(event)
 			}
 		case *tcell.EventResize:
+			screen.Hold = true
 			_ = view.HandleEvent(event)
+			screen.Hold = false
+			needsBackdrop = true
 		}
 	}
 }

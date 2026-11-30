@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	visual "github.com/will-to-meaning/terminal_visuals"
 )
 
 func TestExitPopupOnlyOffersWorkspaceWhileRunning(t *testing.T) {
@@ -37,5 +38,20 @@ func TestExitPopupPreservesSelectorAroundIt(t *testing.T) {
 	lines := strings.Split(ansi.Strip((exitPopup{}).overlay(background, width, height, 2, 0)), "\n")
 	if len(lines) != height || lines[0] != strings.Repeat("a", width) || !strings.HasPrefix(lines[7], strings.Repeat("a", 14)) || !strings.HasSuffix(lines[7], strings.Repeat("a", 14)) {
 		t.Fatal("the confirmation should overlay the existing selector")
+	}
+}
+
+func TestExitPopupMovesFocusDuringOpening(t *testing.T) {
+	now := time.Now()
+	popup := exitPopup{animated: true, openedAt: now, focusAt: now.Add(visual.DialogOpenDuration)}
+	popup.handle("right", 0)
+	dialog := popup.dialog(time.Now(), 2, 0)
+	if dialog.OpenAge < visual.DialogOpenDuration || dialog.Selected != 1 {
+		t.Fatal("right should reveal the buttons and select Quit immediately")
+	}
+	openedAt := popup.openedAt
+	popup.handle("left", 0)
+	if popup.dialog(time.Now(), 2, 0).Selected != 0 || popup.openedAt != openedAt {
+		t.Fatal("left should move focus without restarting the opening animation")
 	}
 }

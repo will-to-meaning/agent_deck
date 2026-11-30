@@ -48,6 +48,9 @@ func (c *chat) render() {
 	} else {
 		c.renderInput(width, inputTop, inputRows, lines, cursorRow)
 	}
+	if pane, ok := c.screen.(*paneScreen); ok && !pane.focused {
+		return
+	}
 	tools := local("F2 Show tool details", "F2 展开工具详情")
 	if c.showTools {
 		tools = local("F2 Hide tool details", "F2 收起工具详情")
