@@ -33,6 +33,7 @@ const (
 	menuRestart
 	menuCloseWindow
 	menuMode
+	menuAutoApprove
 )
 
 const (
@@ -179,6 +180,18 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 			rows = append(rows, menuRow{label: mode.label()})
 		}
 		return local("Work mode", "工作模式"), rows
+	case menuAutoApprove:
+		c := w.tabs[v.fanPane]
+		c.mu.Lock()
+		enabled := c.autoApprove
+		c.mu.Unlock()
+		rows := []menuRow{{label: local("Off", "关")}, {label: local("On", "开")}}
+		current := 0
+		if enabled {
+			current = 1
+		}
+		rows[current].detail = "✓"
+		return local("Auto-approve operations", "自动同意操作"), rows
 	case menuTheme:
 		var rows []menuRow
 		for _, theme := range visual.Themes() {
@@ -234,11 +247,28 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 	return "", nil
 }
 
+func (v *workspaceView) opensSubmenu() bool {
+	switch v.menu.kind {
+	case menuRoot:
+		switch v.menu.list.Selected {
+		case rootTheme, rootModel, rootRestart, rootMode, rootAutoApprove:
+			return true
+		case rootClose:
+			return v.fanPane < 0
+		}
+	case menuModelScope:
+		return true
+	case menuModel:
+		return v.menu.list.Selected == 0
+	}
+	return false
+}
+
 func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 	w := v.workspace
 	m := &v.menu
 	key := event.Key()
-	if m.kind != menuModelText && isArrow(key) {
+	if isArrow(key) {
 		_, rows := v.menuRows()
 		arrow := map[tcell.Key]visual.FanDirection{
 			tcell.KeyLeft: visual.FanLeft, tcell.KeyRight: visual.FanRight,
@@ -250,8 +280,8 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 		case visual.FanNext:
 			key = tcell.KeyDown
 		case visual.FanEnter:
-			if m.kind == menuTheme {
-				return nil // A live theme preview is saved with Enter.
+			if !v.opensSubmenu() {
+				return nil
 			}
 			key = tcell.KeyEnter
 		case visual.FanBack:
@@ -352,9 +382,12 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			case rootAutoApprove:
 				c := w.tabs[v.fanPane]
 				c.mu.Lock()
-				c.toggleAutoApprove()
+				selected := 0
+				if c.autoApprove {
+					selected = 1
+				}
 				c.mu.Unlock()
-				v.closeMenu()
+				v.pushMenu(menuAutoApprove, selected)
 			case rootMode:
 				c := w.tabs[v.fanPane]
 				c.mu.Lock()
@@ -369,6 +402,12 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				w.overview = false
 				return v.advanceCloseAll()
 			}
+		case menuAutoApprove:
+			c := w.tabs[v.fanPane]
+			c.mu.Lock()
+			c.setAutoApprove(i == 1)
+			c.mu.Unlock()
+			v.popMenu()
 		case menuMode:
 			c := w.tabs[v.fanPane]
 			c.mu.Lock()

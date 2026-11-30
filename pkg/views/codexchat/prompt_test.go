@@ -96,13 +96,25 @@ func TestAutoApproveToggleAppliesToPendingOperationInFocusedPane(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	toggle := func() {
-		key(tcell.KeyF1)
-		key(tcell.KeyUp)
-		key(tcell.KeyUp)
-		key(tcell.KeyEnter)
+	key(tcell.KeyF1)
+	key(tcell.KeyUp)
+	key(tcell.KeyUp)
+	key(tcell.KeyRight)
+	if v.menu.kind != menuAutoApprove || c.autoApprove || sent.Len() != 0 {
+		t.Fatal("outward from the root should only open the switch picker")
 	}
-	toggle()
+	key(tcell.KeyDown)
+	key(tcell.KeyRight)
+	if v.menu.kind != menuAutoApprove || c.autoApprove || sent.Len() != 0 {
+		t.Fatal("outward from a leaf should not change the setting or send an approval")
+	}
+	key(tcell.KeyLeft)
+	if v.menu.kind != menuRoot || c.autoApprove {
+		t.Fatal("back should discard the unconfirmed choice")
+	}
+	key(tcell.KeyEnter)
+	key(tcell.KeyDown)
+	key(tcell.KeyEnter)
 	if !c.autoApprove || other.autoApprove || len(c.prompts) != 1 || c.prompts[0].id != "2" ||
 		strings.TrimSpace(sent.String()) != `{"id":1,"result":{"decision":"accept"}}` {
 		t.Fatalf("only the focused pane's command may be approved, got %s", &sent)
@@ -113,7 +125,15 @@ func TestAutoApproveToggleAppliesToPendingOperationInFocusedPane(t *testing.T) {
 	if len(c.prompts) != 1 || strings.TrimSpace(sent.String()) != `{"id":3,"result":{"decision":"accept"}}` {
 		t.Fatalf("the next command should get a one-time approval: %s", &sent)
 	}
-	toggle()
+	if v.menu.kind != menuRoot {
+		t.Fatal("confirming the switch should return to its parent")
+	}
+	key(tcell.KeyEnter)
+	if v.menu.list.Selected != 1 {
+		t.Fatal("the picker should open on the current setting")
+	}
+	key(tcell.KeyUp)
+	key(tcell.KeyEnter)
 	command.ID = json.RawMessage(`4`)
 	c.receive(command)
 	if c.autoApprove || len(c.prompts) != 2 {

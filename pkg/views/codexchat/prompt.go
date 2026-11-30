@@ -59,8 +59,8 @@ func (c *chat) queuePermission(id, detail string, allow, autoEligible bool, repl
 	})
 }
 
-func (c *chat) toggleAutoApprove() {
-	c.autoApprove = !c.autoApprove
+func (c *chat) setAutoApprove(enabled bool) {
+	c.autoApprove = enabled
 	if !c.autoApprove {
 		return
 	}
