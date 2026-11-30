@@ -11,8 +11,6 @@ require (
 	golang.org/x/sys v0.38.0
 )
 
-replace github.com/will-to-meaning/terminal_visuals v0.5.0 => ./third_party/terminal_visuals
-
 require (
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/charmbracelet/colorprofile v0.2.3-0.20250311203215-f60798e515dc // indirect
