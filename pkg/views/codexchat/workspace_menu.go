@@ -10,16 +10,27 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
+	"github.com/kira-peter/agent_deck/pkg/views"
 	visual "github.com/will-to-meaning/terminal_visuals"
 )
 
-// SessionPageRequest asks Deck to show the session list for this Codex home.
+// SessionPageRequest asks Deck to show the session list for this agent home.
 type SessionPageRequest struct {
-	Home string
-	Kind core.SourceKind
+	Home     string
+	Kind     core.SourceKind
+	ReturnTo views.View
 }
 
 func (SessionPageRequest) Error() string { return "open agent session list" }
+
+// ProjectPageRequest opens the project list for the current agent.
+type ProjectPageRequest struct {
+	Home     string
+	Kind     core.SourceKind
+	ReturnTo views.View
+}
+
+func (ProjectPageRequest) Error() string { return "open agent project list" }
 
 type menuKind int
 
@@ -40,6 +51,7 @@ const (
 	rootTheme = iota
 	rootModel
 	rootSessions
+	rootProjects
 	rootRestart
 	rootClose
 	rootMode
@@ -362,15 +374,21 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 					scope = 1
 				}
 				v.pushMenu(menuModelScope, scope)
-			case rootSessions:
+			case rootSessions, rootProjects:
 				source := core.CurrentSource()
 				home, kind := source.Dir(), source.Kind()
-				if len(w.tabs) > 0 && w.tabs[w.active].home != "" {
+				v.returnPane, v.returnOverview = nil, w.overview
+				if len(w.tabs) > 0 {
 					active := w.tabs[w.active]
-					home, kind = active.home, active.agentKind()
+					v.returnPane = active
+					if active.home != "" {
+						home, kind = active.home, active.agentKind()
+					}
 				}
-				v.closeMenu()
-				return SessionPageRequest{Home: home, Kind: kind}
+				if i == rootProjects {
+					return ProjectPageRequest{Home: home, Kind: kind, ReturnTo: v}
+				}
+				return SessionPageRequest{Home: home, Kind: kind, ReturnTo: v}
 			case rootRestart:
 				v.pushMenu(menuRestart, w.active)
 			case rootClose:

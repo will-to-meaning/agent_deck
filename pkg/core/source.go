@@ -70,6 +70,14 @@ func CurrentSource() Source {
 	return NewClaudeDir(cfg.GetClaudeDir())
 }
 
+// SourceAt opens the specified agent data directory.
+func SourceAt(kind SourceKind, home string) Source {
+	if kind == SourceClaude {
+		return NewClaudeDir(home)
+	}
+	return NewCodexDir(home)
+}
+
 // SourceAvailable reports whether the data directory of kind exists.
 func SourceAvailable(kind SourceKind) bool {
 	cfg := GetConfig()

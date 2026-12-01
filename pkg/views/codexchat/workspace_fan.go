@@ -33,6 +33,7 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		{label: local("Theme", "主题"), detail: themeName(currentTheme)},
 		{label: local("Window model", "窗口模型"), disabled: empty},
 		{label: local("Open session", "打开会话")},
+		{label: local("Open new project", "打开新项目")},
 		{label: local("Restart window", "重启窗口"), disabled: empty},
 		{label: local("Close window", "关闭窗口"), disabled: empty},
 		{label: local("Work mode", "工作模式"), detail: mode, disabled: !canToggle},

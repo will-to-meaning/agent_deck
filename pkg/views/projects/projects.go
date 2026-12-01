@@ -47,8 +47,17 @@ type ProjectsView struct {
 
 // NewProjectsView creates a new projects view
 func NewProjectsView() views.View {
+	return newProjectsView(core.CurrentSource())
+}
+
+// NewAgentProjectsView opens projects with the workspace's agent and home.
+func NewAgentProjectsView(kind core.SourceKind, home string) views.View {
+	return newProjectsView(core.SourceAt(kind, home))
+}
+
+func newProjectsView(source core.Source) *ProjectsView {
 	return &ProjectsView{
-		src:          core.CurrentSource(),
+		src:          source,
 		selectedIdx:  -1, // 默认选中 "新项目" 选项
 		scrollOffset: 0,
 		gapAt:        -1,
@@ -455,7 +464,7 @@ func (v *ProjectsView) openAgent(projectPath string, session *core.Session, orig
 		}
 		v.width, v.height = v.screen.Size()
 		// A new data source picks up sessions written by the app-server.
-		v.src = core.CurrentSource()
+		v.src = core.SourceAt(v.src.Kind(), v.src.Dir())
 		v.reloadProjects()
 		return nil
 	}

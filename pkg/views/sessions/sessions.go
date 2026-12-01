@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -56,14 +55,7 @@ func NewSessionsView() views.View {
 
 // NewAgentSessionsView opens the session list for the workspace's agent and home.
 func NewAgentSessionsView(kind core.SourceKind, home string) views.View {
-	return newSessionsView(agentSessionSource(kind, home))
-}
-
-func agentSessionSource(kind core.SourceKind, home string) core.Source {
-	if kind == core.SourceClaude {
-		return core.NewClaudeDir(home)
-	}
-	return core.NewCodexDir(home)
+	return newSessionsView(core.SourceAt(kind, home))
 }
 
 func newSessionsView(source core.Source) *SessionsView {
@@ -224,6 +216,7 @@ func (v *SessionsView) renderSessionList() {
 		v.scrollOffset = v.selectedIdx - maxVisible + 1
 	}
 
+	open := codexchat.OpenSessionIDs(v.src)
 	for row := 0; row < maxVisible; row++ {
 		// while closing a gap, rows below it still show the session above
 		i := v.scrollOffset + row
@@ -250,6 +243,10 @@ func (v *SessionsView) renderSessionList() {
 		style = v.st(style)
 		if v.marked[session.ID] {
 			v.drawText(startX-2, y, "✓", v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan).Bold(true)))
+		}
+
+		if open[session.ID] {
+			v.drawText(startX-1, y, "●", v.st(tcell.StyleDefault.Foreground(tcell.ColorLightGreen)))
 		}
 
 		sessionID := session.ID
@@ -285,7 +282,7 @@ func (v *SessionsView) renderHints() {
 		v.drawCenteredText(y, query, v.st(tcell.StyleDefault.Foreground(tcell.ColorYellow)))
 	} else {
 		hints := i18n.HintListActions.Get()
-		workspaceHint := (i18n.Text{En: "Space: Mark · F4: Open in workspace · F5: New session", Zh: "空格 多选 · F4 加入工作区 · F5 新建会话"}).Get()
+		workspaceHint := (i18n.Text{En: "● Open · Space: Mark · F4: Open in workspace · F5: New session", Zh: "● 已打开 · 空格 多选 · F4 加入工作区 · F5 新建会话"}).Get()
 		if v.workspaceNotice != "" {
 			workspaceHint = v.workspaceNotice
 		}
@@ -538,8 +535,7 @@ func (v *SessionsView) workspaceSelection() []core.Session {
 
 func (v *SessionsView) returnFromWorkspace(err error) error {
 	v.width, v.height = v.screen.Size()
-	var request codexchat.SessionPageRequest
-	if err == nil || errors.As(err, &request) && request.Home == v.src.Dir() && request.Kind == v.src.Kind() {
+	if err == nil {
 		v.reloadSessions()
 		return nil
 	}
@@ -547,7 +543,7 @@ func (v *SessionsView) returnFromWorkspace(err error) error {
 }
 
 func (v *SessionsView) reloadSessions() {
-	source := agentSessionSource(v.src.Kind(), v.src.Dir())
+	source := core.SourceAt(v.src.Kind(), v.src.Dir())
 	sessions, err := source.GetSessions()
 	if err != nil {
 		v.workspaceNotice = err.Error()

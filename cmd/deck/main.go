@@ -16,13 +16,13 @@ import (
 	"github.com/kira-peter/agent_deck/pkg/ui/transition"
 	"github.com/kira-peter/agent_deck/pkg/views"
 	"github.com/kira-peter/agent_deck/pkg/views/codexchat"
+	"github.com/kira-peter/agent_deck/pkg/views/projects"
 	"github.com/kira-peter/agent_deck/pkg/views/sessions"
 
 	// Import views to trigger their init() registration
 	_ "github.com/kira-peter/agent_deck/pkg/views/guide"
 	_ "github.com/kira-peter/agent_deck/pkg/views/memory"
 	_ "github.com/kira-peter/agent_deck/pkg/views/overview"
-	_ "github.com/kira-peter/agent_deck/pkg/views/projects"
 	_ "github.com/kira-peter/agent_deck/pkg/views/settings"
 )
 
@@ -305,6 +305,7 @@ func runView(viewID string) bool {
 		screen.Hold = false
 		transition.Open(raw, menu, frame)
 	}
+	var workspaceReturn views.View
 	for {
 		ev := screen.PollEvent()
 		if ev == nil {
@@ -317,13 +318,24 @@ func runView(viewID string) bool {
 		} else {
 			err = view.HandleEvent(ev)
 		}
-		var request codexchat.SessionPageRequest
-		if errors.As(err, &request) {
-			next := sessions.NewAgentSessionsView(request.Kind, request.Home)
+		var sessionPage codexchat.SessionPageRequest
+		var projectPage codexchat.ProjectPageRequest
+		var next views.View
+		switch {
+		case errors.As(err, &sessionPage):
+			next = sessions.NewAgentSessionsView(sessionPage.Kind, sessionPage.Home)
+			workspaceReturn = sessionPage.ReturnTo
+		case errors.As(err, &projectPage):
+			next = projects.NewAgentProjectsView(projectPage.Kind, projectPage.Home)
+			workspaceReturn = projectPage.ReturnTo
+		case err != nil && err.Error() == "back" && workspaceReturn != nil:
+			next, workspaceReturn = workspaceReturn, nil
+		}
+		if next != nil {
 			view.Cleanup()
 			if err := next.Init(screen); err != nil {
 				raw.Fini()
-				fmt.Printf("Error opening sessions: %v\n", err)
+				fmt.Printf("Error opening %s: %v\n", next.Metadata().ID, err)
 				return true
 			}
 			view = next
@@ -346,6 +358,7 @@ func runView(viewID string) bool {
 					view.Cleanup()
 					return false
 				case exitWorkspace:
+					workspaceReturn = nil
 					codexchat.FocusForExit()
 					if viewID != codexchat.ViewID {
 						view.Cleanup()

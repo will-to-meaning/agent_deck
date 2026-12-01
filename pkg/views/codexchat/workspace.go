@@ -90,6 +90,28 @@ func Show(screen tcell.Screen) error {
 // HasSessions reports whether Deck is hosting any sessions.
 func HasSessions() bool { return len(liveWorkspace.tabs) > 0 }
 
+// OpenSessionIDs reports session IDs currently open for this agent and data directory.
+func OpenSessionIDs(source core.Source) map[string]bool {
+	return liveWorkspace.openSessionIDs(source.Kind(), source.Dir())
+}
+
+func (w *workspace) openSessionIDs(kind core.SourceKind, home string) map[string]bool {
+	ids := make(map[string]bool)
+	for _, c := range w.tabs {
+		c.mu.Lock()
+		if !c.closed && c.agentKind() == kind && c.home == home {
+			if c.sessionID != "" {
+				ids[c.sessionID] = true
+			}
+			if c.threadID != "" {
+				ids[c.threadID] = true
+			}
+		}
+		c.mu.Unlock()
+	}
+	return ids
+}
+
 // ExitStatus reports the open windows and how many have an active turn.
 func ExitStatus() (open, running int) { return liveWorkspace.exitStatus() }
 
@@ -278,6 +300,8 @@ type workspaceView struct {
 	fanPane            int
 	fanTrail           []fanParent
 	themeBefore        string
+	returnPane         *chat
+	returnOverview     bool
 	motion             *paneMotion
 	closingAll         bool
 	closingWindow      <-chan struct{}
@@ -299,6 +323,18 @@ func (v *workspaceView) Metadata() views.Metadata {
 func (v *workspaceView) Init(screen tcell.Screen) error {
 	v.screen = screen
 	v.focusSince = time.Now()
+	if v.menu.kind == menuRoot {
+		w := v.workspace
+		if index := slices.Index(w.tabs, v.returnPane); index >= 0 {
+			w.active = index
+		}
+		w.overview = v.returnOverview && len(w.tabs) != 0
+		v.fanPane = -1
+		if !w.overview && len(w.tabs) > 0 {
+			v.fanPane = w.active
+		}
+		v.returnPane = nil
+	}
 	applyTheme(core.GetConfig().GetDisplay().WorkspaceTheme)
 	screen.EnablePaste()
 	v.workspace.attach(screen)

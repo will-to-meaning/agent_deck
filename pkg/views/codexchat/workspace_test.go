@@ -27,8 +27,33 @@ func TestF1OpenSessionRoutesToFocusedHomeWithoutStoppingWork(t *testing.T) {
 	if !errors.As(err, &request) || request.Home != right.home || request.Kind != core.SourceClaude {
 		t.Fatalf("expected Claude session page for the focused home, got %v (%+v)", err, request)
 	}
-	if v.menu.kind != menuNone || len(w.tabs) != 2 || !left.working || !right.working {
-		t.Fatal("navigation should close the menu and leave both running panes alive")
+	if request.ReturnTo != v || v.menu.kind != menuRoot || v.menu.list.Selected != rootSessions || len(w.tabs) != 2 || !left.working || !right.working {
+		t.Fatal("navigation should preserve the workspace menu and both running panes")
+	}
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(160, 42)
+	w.active = 0 // Work in the destination page can change the active pane.
+	if err := request.ReturnTo.Init(screen); err != nil {
+		t.Fatal(err)
+	}
+	defer v.Cleanup()
+	if w.active != 1 || v.fanPane != 1 || v.menu.kind != menuRoot || v.menu.list.Selected != rootSessions {
+		t.Fatal("returning should restore the original focus and menu selection")
+	}
+	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyDown, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	var project ProjectPageRequest
+	err = v.HandleEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
+	if !errors.As(err, &project) || project.Home != right.home || project.Kind != core.SourceClaude {
+		t.Fatalf("expected Claude projects page for the focused home, got %v (%+v)", err, project)
+	}
+	if project.ReturnTo != v || v.menu.kind != menuRoot || v.menu.list.Selected != rootProjects || !left.working || !right.working {
+		t.Fatal("opening projects should preserve the workspace menu and ongoing work")
 	}
 }
 
@@ -518,5 +543,19 @@ func TestF9ContinuesInterruptedTurnWithoutSendingDraft(t *testing.T) {
 		!strings.Contains(sent.String(), `"threadId":"thread"`) || !strings.Contains(sent.String(), "commit and push") || !c.working ||
 		strings.Contains(sent.String(), "unsent draft") || string(c.draft) != "unsent draft" || c.cursor != 4 {
 		t.Fatalf("F9 should continue in the same thread while preserving draft and cursor: %s", &sent)
+	}
+}
+
+func TestOpenSessionIDsAreScopedToAgentAndHome(t *testing.T) {
+	w := &workspace{tabs: []*chat{
+		{kind: core.SourceClaude, home: "my-home", sessionID: "resumed", threadID: "connected"},
+		{kind: core.SourceClaude, home: "my-home", threadID: "fresh"},
+		{kind: core.SourceClaude, home: "my-home", sessionID: "closed", closed: true},
+		{kind: core.SourceClaude, home: "other-home", sessionID: "other-home"},
+		{kind: core.SourceCodex, home: "my-home", sessionID: "other-agent"},
+	}}
+	got := w.openSessionIDs(core.SourceClaude, "my-home")
+	if len(got) != 3 || !got["resumed"] || !got["connected"] || !got["fresh"] {
+		t.Fatalf("unexpected open session markers: %v", got)
 	}
 }
