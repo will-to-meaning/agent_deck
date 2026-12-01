@@ -311,6 +311,8 @@ type workspaceView struct {
 	draftDeadline      time.Time
 	draftTimer         *time.Timer
 	rawCRAt            time.Time
+	visualizations     []visualizationHit
+	visualizationMouse bool
 }
 
 func (v *workspaceView) Metadata() views.Metadata {
@@ -353,6 +355,11 @@ func (v *workspaceView) Cleanup() error {
 	}
 	v.workspace.attach(nil)
 	v.screen.DisablePaste()
+	if v.visualizationMouse {
+		v.screen.DisableMouse()
+		v.visualizationMouse = false
+	}
+	v.visualizations = nil
 	v.screen.HideCursor()
 	return nil
 }
@@ -393,6 +400,8 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 				return v.advanceCloseAll()
 			}
 		}
+	case *tcell.EventMouse:
+		v.clickVisualization(event)
 	case *tcell.EventKey:
 		v.ctrlLastInput = time.Now()
 		v.ctrlHintReady = false

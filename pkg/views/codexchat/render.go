@@ -67,17 +67,12 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		c.draw(2, top, width-4, local("Send a message to start the conversation.", "发送消息开始对话。"), chartDim)
 		return
 	}
-	type row struct {
-		text  string
-		style tcell.Style
-	}
-	var rows []row
+	var rows []transcriptRow
 	for i := len(c.items) - 1; i >= 0 && (c.revealTool || len(rows) < visible+c.scroll); i-- {
 		entry := c.items[i]
-		label, message, style := c.formatItem(entry, width-4)
-		lines := wrap(label+message, width-4)
+		lines := c.transcriptRows(entry, width-4)
 		for j := len(lines) - 1; j >= 0; j-- {
-			rows = append(rows, row{lines[j], style})
+			rows = append(rows, lines[j])
 		}
 		if c.revealTool && entry.Type != "userMessage" && entry.Type != "agentMessage" {
 			c.scroll = max(len(rows)-visible, 0)
@@ -88,7 +83,14 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	c.scroll = min(c.scroll, max(len(rows)-visible, 0))
 	end := min(len(rows), c.scroll+visible)
 	for i := end - 1; i >= c.scroll; i-- {
-		c.draw(2, top+end-1-i, width-4, rows[i].text, rows[i].style)
+		row := rows[i]
+		y := top + end - 1 - i
+		c.draw(2, y, width-4, row.text, row.style)
+		if row.page != "" {
+			if pane, ok := c.screen.(*paneScreen); ok && pane.addVisualization != nil && pane.contains(2, y) {
+				pane.addVisualization(visualizationHit{pane.x + 2, pane.y + y, textwidth.StringWidth(row.text), row.page})
+			}
+		}
 	}
 }
 

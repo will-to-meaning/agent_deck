@@ -61,6 +61,8 @@ func (v *workspaceView) Render() error {
 	screen := v.screen
 	w := v.workspace
 	v.statusAnimating = false
+	v.visualizations = v.visualizations[:0]
+	defer v.updateVisualizationMouse()
 	width, height := screen.Size()
 	screen.Fill(' ', baseStyle)
 	screen.HideCursor()
@@ -136,6 +138,9 @@ func (v *workspaceView) Render() error {
 			content = paneBounds{x: bounds.x + 1, y: bounds.y + 1, width: bounds.width - 2, height: bounds.height - 2}
 		}
 		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing}
+		if !entry.reveal {
+			pane.addVisualization = func(link visualizationHit) { v.visualizations = append(v.visualizations, link) }
+		}
 
 		var top, bottom int
 		if entry.reveal {
@@ -300,6 +305,7 @@ type paneScreen struct {
 	focusElapsed        time.Duration
 	statusFrameAt       time.Time
 	statusPhase         time.Duration
+	addVisualization    func(visualizationHit)
 }
 
 func (p *paneScreen) Size() (int, int) { return p.width, p.height }
