@@ -541,7 +541,7 @@ func TestF9ContinuesInterruptedTurnWithoutSendingDraft(t *testing.T) {
 	pressF9()
 	if !strings.Contains(sent.String(), `"method":"turn/start"`) ||
 		!strings.Contains(sent.String(), `"threadId":"thread"`) || !strings.Contains(sent.String(), "commit and push") || !c.working ||
-		strings.Contains(sent.String(), "unsent draft") || string(c.draft) != "unsent draft" || c.cursor != 4 {
+		strings.Contains(sent.String(), "unsent draft") || string(c.draft) != "commit and push\n\nunsent draft" || c.cursor != len(c.draft) {
 		t.Fatalf("F9 should continue in the same thread while preserving draft and cursor: %s", &sent)
 	}
 }

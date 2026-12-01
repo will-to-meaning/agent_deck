@@ -97,7 +97,7 @@ func (w *workspace) restart(index int) bool {
 		showTools: old.showTools, chartCollapsed: old.chartCollapsed, chart: old.chart,
 		autoApprove: old.autoApprove,
 		items:       old.items, itemIndex: old.itemIndex, requests: make(map[string]string),
-		draft: old.draft, cursor: old.cursor, scroll: old.scroll,
+		draft: old.draft, cursor: old.cursor, scroll: old.scroll, followups: old.followups,
 	}
 	if old.pendingModel != "" {
 		c.desiredModel = old.pendingModel

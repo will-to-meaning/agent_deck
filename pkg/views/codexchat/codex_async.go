@@ -65,7 +65,7 @@ func (c *chat) codexInput(text string) map[string]any {
 }
 
 func (c *chat) sendCodexAsyncReply() {
-	if len(c.asyncReplies) == 0 || c.asyncReplyRequest != "" || !c.ready || (c.working && (c.turnID == "" || c.turnID == c.asyncRetryAfter)) {
+	if c.stopRestore || len(c.asyncReplies) == 0 || c.asyncReplyRequest != "" || !c.ready || (c.working && (c.turnID == "" || c.turnID == c.asyncRetryAfter)) {
 		return
 	}
 	method := "turn/start"
@@ -101,6 +101,7 @@ func (c *chat) finishCodexAsyncReply(method string, msg rpcMessage) {
 	c.asyncRetryAfter = ""
 	if msg.Error != nil {
 		c.working, c.interruptPending = false, false
+		c.restoreStoppedInput()
 		delete(c.asyncSeen, reply.item.ID)
 		c.queueCodexAsyncQuestions(reply.item)
 		c.prompts[len(c.prompts)-1].detail = msg.Error.Message

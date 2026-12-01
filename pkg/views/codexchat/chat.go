@@ -68,6 +68,7 @@ type chat struct {
 	turnID, notice      string
 	ready, working      bool
 	interruptPending    bool
+	stopRestore         bool
 	connecting, used    bool
 	keepItems           bool
 	lastTurnStatus      string
@@ -89,6 +90,9 @@ type chat struct {
 	asyncReplies        []codexAsyncReply
 	asyncReplyRequest   string
 	asyncRetryAfter     string
+	followups           []string
+	followupRequest     string
+	followupTurn        string
 	draft               []rune
 	cursor, scroll      int
 }
@@ -125,6 +129,7 @@ func (c *chat) send(message map[string]any) bool {
 		c.connecting = false
 		c.interruptPending = false
 		c.prompts = nil
+		c.restoreAfterDisconnect()
 		return false
 	}
 	return true
@@ -143,6 +148,10 @@ func (c *chat) response(msg rpcMessage) {
 	id := string(msg.ID)
 	method := c.requests[id]
 	delete(c.requests, id)
+	if id != "" && id == c.followupRequest {
+		c.finishFollowup(msg)
+		return
+	}
 	if id == c.asyncReplyRequest && id != "" {
 		c.finishCodexAsyncReply(method, msg)
 		return
@@ -160,6 +169,10 @@ func (c *chat) response(msg rpcMessage) {
 		case "turn/start":
 			c.working, c.interruptPending = false, false
 			c.lastTurnStatus = "failed"
+			c.restoreStoppedInput()
+		case "turn/interrupt":
+			c.stopRestore = false
+			c.sendFollowups()
 		}
 		return
 	}
@@ -231,6 +244,7 @@ func (c *chat) response(msg rpcMessage) {
 			c.turnID = result.Turn.ID
 			c.flushInterrupt()
 			c.sendCodexAsyncReply()
+			c.sendFollowups()
 		}
 	}
 }
@@ -288,6 +302,7 @@ func (c *chat) receive(msg rpcMessage) {
 		c.turnID, c.working, c.used = params.Turn.ID, true, true
 		c.flushInterrupt()
 		c.sendCodexAsyncReply()
+		c.sendFollowups()
 	case "turn/completed":
 		if c.working && params.Turn.Status == "completed" {
 			c.completedAt = time.Now()
@@ -299,9 +314,15 @@ func (c *chat) receive(msg rpcMessage) {
 		if params.Turn.Error != nil {
 			c.notice = params.Turn.Error.Message
 		}
+		if c.stopRestore {
+			c.restoreStoppedInput()
+			return
+		}
 		c.sendCodexAsyncReply()
+		c.sendFollowups()
 	case "serverRequest/resolved":
 		c.removePrompt(string(params.RequestID))
+		c.sendFollowups()
 	}
 }
 
@@ -388,19 +409,24 @@ func (c *chat) flushInterrupt() {
 	}
 }
 
-func (c *chat) interrupt() bool {
+func (c *chat) interrupt() {
 	switch {
 	case c.working && c.interruptClaude != nil:
+		c.stopRestore = true
 		c.interruptClaude()
 	case c.working && c.server != nil:
+		if c.stopRestore {
+			return
+		}
+		c.stopRestore = true
 		c.interruptPending = true
 		c.flushInterrupt()
 	case len(c.prompts) > 0:
 		c.finishPrompt(nil)
-	default:
-		return false
+	case len(c.followups) > 0:
+		c.stopRestore = true
+		c.restoreStoppedInput()
 	}
-	return true
 }
 
 func (c *chat) handleKey(event *tcell.EventKey) {
@@ -465,7 +491,7 @@ func (c *chat) handleKey(event *tcell.EventKey) {
 }
 
 func (c *chat) canContinue() bool {
-	return c.ready && !c.working && len(c.prompts) == 0 && c.lastTurnStatus == "interrupted"
+	return c.ready && !c.working && !c.stopRestore && len(c.prompts) == 0 && c.lastTurnStatus == "interrupted"
 }
 
 func (c *chat) stopHint() string {
@@ -477,10 +503,19 @@ func (c *chat) stopHint() string {
 
 func (c *chat) sendDraft() {
 	input := string(c.draft)
-	if c.startTurn(input) {
-		c.lastSubmittedTask = input
-		c.draft, c.cursor = nil, 0
+	if !c.ready || c.stopRestore || strings.TrimSpace(input) == "" {
+		return
 	}
+	if c.working || c.followupRequest != "" {
+		c.followups = append(c.followups, input)
+		c.notice = local("Follow-up queued.", "??????")
+		c.sendFollowups()
+	} else if c.startTurn(input) {
+		c.lastSubmittedTask = input
+	} else {
+		return
+	}
+	c.draft, c.cursor = nil, 0
 }
 
 func (c *chat) startTurn(input string) bool {

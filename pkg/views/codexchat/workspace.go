@@ -242,6 +242,7 @@ func (c *chat) applyProcessEvent(event processEvent) {
 		c.connecting = false
 		c.interruptPending = false
 		c.prompts = nil
+		c.restoreAfterDisconnect()
 		return
 	}
 	c.receive(event.message)
@@ -421,9 +422,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			if len(w.tabs) > 0 && !w.overview {
 				c := w.tabs[w.active]
 				c.mu.Lock()
-				if !c.interrupt() && len(c.draft) > 0 {
-					c.draft, c.cursor = nil, 0
-				}
+				c.interrupt()
 				c.mu.Unlock()
 				return nil
 			}

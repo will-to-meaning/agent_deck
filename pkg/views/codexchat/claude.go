@@ -272,6 +272,11 @@ func (c *chat) startClaudeTurn(input string) {
 					c.used = true
 				}
 			}
+			if c.stopRestore {
+				c.restoreStoppedInput()
+			} else {
+				c.sendFollowups()
+			}
 		}
 		c.mu.Unlock()
 		wake()
