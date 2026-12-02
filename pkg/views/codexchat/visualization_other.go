@@ -7,7 +7,7 @@ import (
 	"runtime"
 )
 
-func openLocalHTML(path string) error {
+func openLocalPreview(path string) error {
 	opener := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		opener = "open"

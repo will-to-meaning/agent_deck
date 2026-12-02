@@ -747,7 +747,9 @@ func (cd *ClaudeDir) GetSessionMessagesFromFile(filePath string, maxMessages int
 
 		var raw struct {
 			Type    string `json:"type"`
+			UUID    string `json:"uuid"`
 			Message struct {
+				ID      string          `json:"id"`
 				Role    string          `json:"role"`
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
@@ -768,8 +770,12 @@ func (cd *ClaudeDir) GetSessionMessagesFromFile(filePath string, maxMessages int
 		}
 
 		msg := SessionMessage{
+			ID:      raw.UUID,
 			Role:    raw.Message.Role,
 			Content: content,
+		}
+		if msg.ID == "" {
+			msg.ID = raw.Message.ID
 		}
 		if raw.Timestamp != "" {
 			msg.Time, _ = time.Parse(time.RFC3339, raw.Timestamp)

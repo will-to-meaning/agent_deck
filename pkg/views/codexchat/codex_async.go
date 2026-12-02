@@ -60,8 +60,12 @@ func (c *chat) queueCodexAsyncQuestions(entry item) {
 	c.prompts[len(c.prompts)-1].async = true
 }
 
-func (c *chat) codexInput(text string) map[string]any {
-	return map[string]any{"threadId": c.threadID, "input": []map[string]string{{"type": "text", "text": text}}}
+func (c *chat) codexInput(text string, references ...messageReference) map[string]any {
+	input := []map[string]string{{"type": "text", "text": text}}
+	if context := referenceContext(references); context != "" {
+		input = append(input, map[string]string{"type": "text", "text": context})
+	}
+	return map[string]any{"threadId": c.threadID, "input": input}
 }
 
 func (c *chat) sendCodexAsyncReply() {

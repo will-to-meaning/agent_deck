@@ -26,6 +26,7 @@ type claudeContent struct {
 
 type claudeEvent struct {
 	Type, Subtype, Model, Result string
+	UUID                         string
 	SessionID                    string   `json:"session_id"`
 	ParentToolID                 string   `json:"parent_tool_use_id"`
 	PermissionMode               workMode `json:"permissionMode"`
@@ -40,12 +41,15 @@ type claudeEvent struct {
 		Input                       map[string]json.RawMessage
 	}
 	Message struct {
+		ID      string
 		Model   string
 		Content []claudeContent
 	}
 	Event struct {
-		Index int
-		Delta struct{ Type, Text string }
+		Type    string
+		Index   int
+		Message struct{ ID string }
+		Delta   struct{ Type, Text string }
 	}
 	Usage struct {
 		Input      int64 `json:"input_tokens"`
@@ -84,7 +88,7 @@ func (c *chat) connectClaude(historyPath string, wake func()) {
 		c.model = c.desiredModel
 	}
 	for i, message := range history {
-		c.appendClaudeMessage(fmt.Sprintf("claude-history-%d", i), message.Role, message.Content)
+		c.appendClaudeMessage(fmt.Sprintf("claude-history-%d", i), message.Role, message.Content, message.ID)
 	}
 	if !modified.IsZero() && usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens > 0 {
 		c.chart.record(core.CodexTokenSample{At: modified, Input: usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens, Output: usage.OutputTokens})
@@ -100,12 +104,12 @@ func newClaudeID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
-func (c *chat) appendClaudeMessage(id, role, text string) {
+func (c *chat) appendClaudeMessage(id, role, text, messageID string) {
 	if role == "assistant" {
-		c.saveItem(item{ID: id, Type: "agentMessage", Text: text})
+		c.saveItem(item{ID: id, MessageID: messageID, Type: "agentMessage", Text: text})
 		return
 	}
-	entry := item{ID: id, Type: "userMessage"}
+	entry := item{ID: id, MessageID: messageID, Type: "userMessage"}
 	entry.Content = append(entry.Content, struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -115,7 +119,7 @@ func (c *chat) appendClaudeMessage(id, role, text string) {
 
 // startClaudeTurn is called with the chat locked. Claude Code's print process is
 // scoped to one turn; later turns resume the same local session ID.
-func (c *chat) startClaudeTurn(input string) {
+func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 	if c.threadID == "" {
 		c.threadID = newClaudeID()
 	}
@@ -164,7 +168,9 @@ func (c *chat) startClaudeTurn(input string) {
 	}
 	c.nextID++
 	prefix := fmt.Sprintf("claude-%d-", c.nextID)
-	c.appendClaudeMessage(prefix+"user", "user", input)
+	userID := newClaudeID()
+	message := claudeInput(input, references)
+	c.appendClaudeMessage(prefix+"user", "user", message, userID)
 	c.beginMode()
 	c.scroll, c.working = 0, true
 	c.notice, c.stopClaude = "", cancel
@@ -197,8 +203,8 @@ func (c *chat) startClaudeTurn(input string) {
 		c.mu.Lock()
 		if !c.closed && !interrupted {
 			control("deck-init", "initialize")
-			send(map[string]any{"type": "user", "session_id": sessionID, "parent_tool_use_id": nil,
-				"message": map[string]string{"role": "user", "content": input}})
+			send(map[string]any{"type": "user", "session_id": sessionID, "uuid": userID, "parent_tool_use_id": nil,
+				"message": map[string]string{"role": "user", "content": message}})
 		}
 		c.mu.Unlock()
 		state := claudeTurn{prefix: prefix}
@@ -353,6 +359,7 @@ func claudeAutoEligible(tool, blockedPath string, input map[string]json.RawMessa
 
 type claudeTurn struct {
 	prefix            string
+	streamMessageID   string
 	message           int
 	finished, replied bool
 }
@@ -377,13 +384,16 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 			c.recordClaudeMode(event.PermissionMode)
 		}
 	case "stream_event":
+		if event.Event.Type == "message_start" {
+			t.streamMessageID = event.Event.Message.ID
+		}
 		if event.Event.Delta.Type == "text_delta" {
 			c.lastActivity = time.Now()
 			id := t.textID(event.Event.Index)
 			if i, ok := c.itemIndex[id]; ok {
 				c.items[i].Text += event.Event.Delta.Text
 			} else {
-				c.appendClaudeMessage(id, "assistant", event.Event.Delta.Text)
+				c.appendClaudeMessage(id, "assistant", event.Event.Delta.Text, t.streamMessageID)
 			}
 		}
 	case "assistant":
@@ -392,10 +402,14 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		if event.Message.Model != "" && event.Message.Model != "<synthetic>" {
 			c.model = event.Message.Model
 		}
+		messageID := event.UUID
+		if messageID == "" {
+			messageID = event.Message.ID
+		}
 		for i, part := range event.Message.Content {
 			switch part.Type {
 			case "text":
-				c.appendClaudeMessage(t.textID(i), "assistant", part.Text)
+				c.appendClaudeMessage(t.textID(i), "assistant", part.Text, messageID)
 				t.replied = true
 			case "tool_use":
 				command := part.Name
@@ -414,6 +428,7 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 			}
 		}
 		t.message++
+		t.streamMessageID = ""
 	case "user":
 		for _, part := range event.Message.Content {
 			if part.Type != "tool_result" {
@@ -455,7 +470,7 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		} else {
 			c.used = true
 			if !t.replied && event.Result != "" {
-				c.appendClaudeMessage(t.textID(0), "assistant", event.Result)
+				c.appendClaudeMessage(t.textID(0), "assistant", event.Result, event.UUID)
 			}
 			if len(event.Denials) > 0 {
 				c.notice = local("A Claude Code tool call was declined.", "Claude Code 工具调用被拒绝。")

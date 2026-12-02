@@ -65,7 +65,7 @@ func TestWorkspaceRoutesInputAndKeepsDetachedUpdates(t *testing.T) {
 	defer screen.Fini()
 	screen.SetSize(120, 30)
 	first := &chat{project: "frontend", home: "codex-home", threadID: "front", ready: true, working: true, itemIndex: make(map[string]int)}
-	second := &chat{project: "backend", threadID: "back", ready: true, working: true, itemIndex: make(map[string]int)}
+	second := &chat{project: "backend", threadID: "back", ready: true, working: true, showToolCalls: true, itemIndex: make(map[string]int)}
 	w := &workspace{tabs: []*chat{first, second}}
 	v := &workspaceView{workspace: w}
 	if err := v.Init(screen); err != nil {
@@ -163,6 +163,54 @@ func TestWorkspaceMenuStagesModelAndExitFocusesActiveWork(t *testing.T) {
 	back.working = false
 	if open, running := w.exitStatus(); open != 2 || running != 0 {
 		t.Fatalf("exit status = %d open, %d running", open, running)
+	}
+}
+
+func TestRestartMenuTargetsOnlyFocusedIdleWindow(t *testing.T) {
+	first := &chat{project: "first", ready: true}
+	current := &chat{kind: core.SourceClaude, project: "current", ready: true}
+	w := &workspace{tabs: []*chat{first, current}, active: 1, split: true, overview: true}
+	v := &workspaceView{workspace: w}
+	key := func(code tcell.Key) {
+		t.Helper()
+		if err := v.HandleEvent(tcell.NewEventKey(code, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v.openMenu(menuRoot, rootRestart)
+	if !v.rootMenuRows()[rootRestart].disabled {
+		t.Fatal("restart should require a focused pane")
+	}
+	key(tcell.KeyEnter)
+	if w.tabs[1] != current || v.menu.notice == "" {
+		t.Fatal("restart should leave the pane alone in overview")
+	}
+	w.overview = false
+	v.openMenu(menuRoot, rootRestart)
+	for _, blocked := range []struct{ running, connecting, waiting bool }{
+		{running: true}, {connecting: true}, {waiting: true},
+	} {
+		current.working, current.connecting = blocked.running, blocked.connecting
+		current.prompts = nil
+		if blocked.waiting {
+			current.prompts = []sessionPrompt{{id: "waiting"}}
+		}
+		if !v.rootMenuRows()[rootRestart].disabled {
+			t.Fatal("busy or connecting panes should disable restart")
+		}
+		key(tcell.KeyEnter)
+		if w.tabs[1] != current {
+			t.Fatal("restart replaced a protected pane")
+		}
+	}
+	current.prompts = nil
+	if v.rootMenuRows()[rootRestart].disabled || v.opensSubmenu() {
+		t.Fatal("an idle pane should have a direct restart action")
+	}
+	key(tcell.KeyEnter)
+	if !current.closed || w.tabs[1] == current || w.tabs[0] != first || first.closed ||
+		w.active != 1 || v.menu.kind != menuNone {
+		t.Fatal("one Enter should restart only the focused pane and close the menu")
 	}
 }
 
@@ -493,7 +541,7 @@ func TestWindowFanUsesFocusedPaneAndScheduledFrames(t *testing.T) {
 	}
 }
 
-func TestF2RevealsEarlierToolOutputInOnlyTheFocusedWindow(t *testing.T) {
+func TestWorkspaceShowsToolSummariesAndDetailsOnlyInTheFocusedWindow(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
 		t.Fatal(err)
@@ -510,23 +558,52 @@ func TestF2RevealsEarlierToolOutputInOnlyTheFocusedWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer v.Cleanup()
-	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyF2, 0, 0)); err != nil {
-		t.Fatal(err)
+	key := func(code tcell.Key) {
+		t.Helper()
+		if err := v.HandleEvent(tcell.NewEventKey(code, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := v.Render(); err != nil {
-		t.Fatal(err)
+	render := func() string {
+		t.Helper()
+		if err := v.Render(); err != nil {
+			t.Fatal(err)
+		}
+		cells, _, _ := screen.GetContents()
+		var output strings.Builder
+		for _, cell := range cells {
+			output.WriteString(string(cell.Runes))
+		}
+		return output.String()
 	}
-	cells, _, _ := screen.GetContents()
-	var output strings.Builder
-	for _, cell := range cells {
-		output.WriteString(string(cell.Runes))
+	const command = "go test ./..."
+	const result = "tool output visible here"
+	key(tcell.KeyF2)
+	if right.showToolCalls || right.showTools || strings.Contains(render(), command) {
+		t.Fatal("tool summaries should remain hidden until enabled in F1")
 	}
-	if left.showTools || !right.showTools || right.scroll == 0 || !strings.Contains(output.String(), "tool output visible here") {
+	v.openMenu(menuRoot, rootToolCalls)
+	key(tcell.KeyEnter)
+	key(tcell.KeyPgDn)
+	key(tcell.KeyEnter)
+	if output := render(); left.showToolCalls || !right.showToolCalls || right.showTools ||
+		!strings.Contains(output, command) || strings.Contains(output, result) {
+		t.Fatal("F1 should show just the focused pane's tool summaries")
+	}
+	key(tcell.KeyF2)
+	if output := render(); left.showTools || !right.showTools || right.scroll == 0 || !strings.Contains(output, result) {
 		t.Fatal("F2 did not show the earlier output in the focused pane")
 	}
-	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF2, 0, 0))
-	if right.showTools || right.scroll != 0 {
-		t.Fatal("F2 should close tool details and return to the newest message")
+	key(tcell.KeyF2)
+	if !right.showToolCalls || right.showTools || right.scroll != 0 {
+		t.Fatal("F2 should close only expanded details and return to the newest message")
+	}
+	v.openMenu(menuRoot, rootToolCalls)
+	key(tcell.KeyEnter)
+	key(tcell.KeyPgUp)
+	key(tcell.KeyEnter)
+	if right.showToolCalls || right.showTools || strings.Contains(render(), command) {
+		t.Fatal("turning Show details off should hide tool entries")
 	}
 }
 

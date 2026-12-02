@@ -125,7 +125,7 @@ func TestRawPasteBuffersUntilOneFrameAndKeepsAllText(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "x" + text + "\ny"
-	if string(c.draft) != want || !c.compactDraft() {
+	if string(c.draft) != want || !c.layoutDraft(100, 26).compact {
 		t.Fatal("large input should retain every character and collapse to a preview")
 	}
 	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModCtrl)); err != nil {
@@ -158,7 +158,22 @@ func TestLargeDraftPreviewTakesThreeRows(t *testing.T) {
 		}
 	}
 	c.handleKey(tcell.NewEventKey(tcell.KeyLeft, 0, 0))
-	if c.compactDraft() || string(c.draft) != text {
+	if c.layoutDraft(60, 24).compact || string(c.draft) != text {
 		t.Fatal("moving into the draft should expand it for editing with the full text intact")
+	}
+}
+
+func TestDraftFitsUpToHalfPaneHeight(t *testing.T) {
+	c := &chat{draft: []rune(strings.Repeat("草稿\n", 8) + "末行")}
+	c.cursor = len(c.draft)
+	if layout := c.layoutDraft(40, 18); layout.compact || layout.rows != 9 || layout.cursorRow != 8 {
+		t.Fatalf("nine lines should stay visible at exactly half the pane height, got %+v", layout)
+	}
+	if layout := c.layoutDraft(40, 17); !layout.compact {
+		t.Fatal("the same draft should compact when it exceeds half the pane height")
+	}
+	c.cursor = 0
+	if layout := c.layoutDraft(40, 17); layout.compact || layout.rows != 8 {
+		t.Fatalf("editing should show a scrollable draft, got %+v", layout)
 	}
 }

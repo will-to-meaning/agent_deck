@@ -22,36 +22,47 @@ func (c *chat) render() {
 		c.renderPrompt(width, height)
 		return
 	}
-	var lines []draftLine
-	var cursorRow int
-	compact := c.compactDraft()
-	inputRows := 3
-	if !compact {
-		lines, cursorRow = c.draftLines()
-		inputRows = min(len(lines), max(1, min(height/3, 6)))
+	draft := c.layoutDraft(width, height)
+	inputTop := height - 2 - draft.rows
+	transcriptBottom := inputTop - 1
+	if len(c.draftReferences) > 0 {
+		transcriptBottom--
 	}
-	inputTop := height - 2 - inputRows
-	y := c.drawTokenChart(3, c.tokenChartRows(height, inputTop), width, !c.chartCollapsed)
-	if c.notice != "" {
+	y := 3
+	if y < transcriptBottom {
+		y = c.drawTokenChart(y, c.tokenChartRows(height, transcriptBottom+1), width, !c.chartCollapsed)
+	}
+	if c.notice != "" && y < transcriptBottom {
 		c.draw(2, y, width-4, cleanLine(c.notice), baseStyle.Foreground(inkColor(ink.Warning)))
 		y++
 	}
-	c.draw(2, y, width-4, strings.Repeat("─", width-4), borderStyle)
-	c.renderTranscript(y+1, inputTop-1, width)
-	c.draw(2, inputTop-1, width-4, strings.Repeat("─", width-4), borderStyle)
-	if compact {
+	if y+1 < transcriptBottom {
+		c.draw(2, y, width-4, strings.Repeat("─", width-4), borderStyle)
+		c.renderTranscript(y+1, transcriptBottom, width)
+	}
+	if transcriptBottom >= 3 {
+		c.draw(2, transcriptBottom, width-4, strings.Repeat("─", width-4), borderStyle)
+	}
+	if len(c.draftReferences) > 0 {
+		c.renderReferenceBadge(width, inputTop-1)
+	}
+	if draft.compact {
 		c.renderCompactDraft(width, inputTop)
 	} else {
-		c.renderInput(width, inputTop, inputRows, lines, cursorRow)
+		c.renderInput(width, inputTop, draft.rows, draft.lines, draft.cursorRow)
 	}
 	if pane, ok := c.screen.(*paneScreen); ok && !pane.focused {
 		return
 	}
-	tools := local("F2 Show tool details", "F2 展开工具详情")
-	if c.showTools {
-		tools = local("F2 Hide tool details", "F2 收起工具详情")
+	hint := c.stopHint() + local(" · Enter Newline · Ctrl+Enter Send · Shift+Tab Mode", " · Enter 换行 · Ctrl+Enter 发送 · Shift+Tab 模式")
+	if c.showToolCalls {
+		if c.showTools {
+			hint += local(" · F2 Hide tool details", " · F2 收起工具详情")
+		} else {
+			hint += local(" · F2 Show tool details", " · F2 展开工具详情")
+		}
 	}
-	c.draw(2, height-1, width-4, c.stopHint()+local(" · Enter Newline · Ctrl+Enter Send · Shift+Tab Mode · ", " · Enter 换行 · Ctrl+Enter 发送 · Shift+Tab 模式 · ")+tools+local(" · PgUp/Dn Scroll", " · PgUp/Dn 滚动"), chartDim)
+	c.draw(2, height-1, width-4, hint+local(" · PgUp/Dn Scroll", " · PgUp/Dn 滚动"), chartDim)
 }
 
 func (c *chat) tokenChartRows(height, inputTop int) int {
@@ -67,12 +78,11 @@ func (c *chat) canExpandTokenChart(width, height int) bool {
 	if len(c.prompts) > 0 || !c.hasTokenUsage() {
 		return false
 	}
-	rows := 3
-	if !c.compactDraft() {
-		lines, _ := c.draftLines()
-		rows = min(len(lines), max(1, min(height/3, 6)))
+	inputTop := height - 2 - c.layoutDraft(width, height).rows
+	if len(c.draftReferences) > 0 {
+		inputTop--
 	}
-	return tokenChartFits(c.tokenChartRows(height, height-2-rows), width)
+	return tokenChartFits(c.tokenChartRows(height, inputTop), width)
 }
 
 func (c *chat) renderTranscript(top, bottom, width int) {
@@ -84,14 +94,22 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		c.draw(2, top, width-4, local("Send a message to start the conversation.", "发送消息开始对话。"), chartDim)
 		return
 	}
-	var rows []transcriptRow
+	type renderedRow struct {
+		transcriptRow
+		message *transcriptMessage
+	}
+	var rows []renderedRow
 	for i := len(c.items) - 1; i >= 0 && (c.revealTool || len(rows) < visible+c.scroll); i-- {
 		entry := c.items[i]
-		lines := c.transcriptRows(entry, width-4)
-		for j := len(lines) - 1; j >= 0; j-- {
-			rows = append(rows, lines[j])
+		if entry.isToolCall() && !c.showToolCalls {
+			continue
 		}
-		if c.revealTool && entry.Type != "userMessage" && entry.Type != "agentMessage" {
+		lines := c.transcriptRows(entry, width-4)
+		message := newTranscriptMessage(entry, lines)
+		for j := len(lines) - 1; j >= 0; j-- {
+			rows = append(rows, renderedRow{lines[j], message})
+		}
+		if c.revealTool && entry.isToolCall() {
 			c.scroll = max(len(rows)-visible, 0)
 			break
 		}
@@ -102,11 +120,16 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	for i := end - 1; i >= c.scroll; i-- {
 		row := rows[i]
 		y := top + end - 1 - i
-		c.draw(2, y, width-4, row.text, row.style)
-		if row.page != "" {
-			if pane, ok := c.screen.(*paneScreen); ok && pane.addVisualization != nil && pane.contains(2, y) {
-				pane.addVisualization(visualizationHit{pane.x + 2, pane.y + y, textwidth.StringWidth(row.text), row.page})
-			}
+		if frame := row.bubble; frame != nil && !row.border {
+			left := 2 + frame.x
+			paintRow(c.screen, left+1, y, frame.width-2, frame.fill)
+			c.draw(left, y, 1, "│", frame.edge)
+			c.draw(left+frame.width-1, y, 1, "│", frame.edge)
+		}
+		x := 2 + row.x
+		c.draw(x, y, width-x-2, row.text, row.style)
+		if pane, ok := c.screen.(*paneScreen); ok && pane.addTranscriptRow != nil && pane.contains(x, y) {
+			pane.addTranscriptRow(pane.x+x, pane.y+y, row.transcriptRow, row.message)
 		}
 	}
 }
@@ -115,23 +138,42 @@ func (c *chat) formatItem(entry item, width int) (label, message string, style t
 	switch entry.Type {
 	case "userMessage":
 		var parts []string
+		var references []messageReference
 		for _, input := range entry.Content {
 			if input.Type == "text" {
-				parts = append(parts, formatCodexQuestionReply(input.Text))
+				text, attached := splitReferenceContext(input.Text)
+				references = append(references, attached...)
+				if text != "" {
+					parts = append(parts, formatCodexQuestionReply(text))
+				}
 			} else {
 				parts = append(parts, "["+input.Type+"]")
 			}
 		}
-		return local("You  ›  ", "你  ›  "), strings.Join(parts, "\n"), baseStyle.Foreground(inkColor(ink.Secondary))
+		if len(references) != 0 {
+			// Match the draft badge's width before wrapping inside the bubble.
+			parts = append([]string{referenceLabel(references, width-4)}, parts...)
+		}
+		return local("You", "你"), strings.Join(parts, "\n"), baseStyle
 	case "agentMessage":
 		if entry.Delivery == "async" && entry.Text == "" && len(entry.Questions) > 0 {
 			questions := make([]string, len(entry.Questions))
 			for i, question := range entry.Questions {
 				questions[i] = question.Title
 			}
-			return c.agentKind().Label() + "  ›  ", strings.Join(questions, "\n"), baseStyle
+			return c.agentKind().Label(), strings.Join(questions, "\n"), baseStyle
 		}
-		return c.agentKind().Label() + "  ›  ", entry.Text, baseStyle
+		return c.agentKind().Label(), entry.Text, baseStyle
+	case "imageGeneration":
+		switch entry.Status {
+		case "failed":
+			message = local("Image generation failed.", "图片生成失败。")
+		case "inProgress", "in_progress":
+			message = local("Generating image…", "正在生成图片…")
+		default:
+			message = local("The agent did not provide a local image file.", "Agent 没有提供本地图片文件。")
+		}
+		return c.agentKind().Label(), message, baseStyle
 	}
 	label = local("▸ Tool  ", "▸ 工具  ")
 	message = entry.Type
@@ -166,18 +208,22 @@ func cleanLine(text string) string {
 
 func wrap(text string, width int) []string {
 	var out []string
+	wrapRows(text, width, func(line string, _ bool) { out = append(out, line) })
+	return out
+}
+
+func wrapRows(text string, width int, emit func(line string, continuation bool)) {
 	for _, line := range strings.Split(text, "\n") {
 		line = cleanLine(strings.TrimSuffix(line, "\r"))
 		start, used := 0, 0
 		for i, r := range line {
 			cells := textwidth.StringWidth(string(r))
 			if used+cells > width && i > start {
-				out = append(out, line[start:i])
+				emit(line[start:i], start != 0)
 				start, used = i, 0
 			}
 			used += cells
 		}
-		out = append(out, line[start:])
+		emit(line[start:], start != 0)
 	}
-	return out
 }

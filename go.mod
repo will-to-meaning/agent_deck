@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.10.1
 	github.com/gdamore/tcell/v2 v2.13.9
 	github.com/mattn/go-runewidth v0.0.16
-	github.com/will-to-meaning/terminal_visuals v0.5.0
+	github.com/will-to-meaning/terminal_visuals v0.5.2
 	golang.org/x/sys v0.38.0
 )
 

@@ -2,7 +2,7 @@ package codexchat
 
 import "golang.org/x/sys/windows"
 
-func openLocalHTML(path string) error {
+func openLocalPreview(path string) error {
 	file, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err

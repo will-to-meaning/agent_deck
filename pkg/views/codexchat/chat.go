@@ -17,11 +17,13 @@ import (
 
 type item struct {
 	ID        string               `json:"id"`
+	MessageID string               `json:"-"`
 	Type      string               `json:"type"`
 	Text      string               `json:"text"`
 	Command   string               `json:"command"`
 	Output    string               `json:"aggregatedOutput"`
 	Status    string               `json:"status"`
+	SavedPath string               `json:"savedPath"`
 	Delivery  string               `json:"delivery"`
 	Questions []codexAsyncQuestion `json:"questions"`
 	Content   []struct {
@@ -41,6 +43,10 @@ type turn struct {
 	Error  *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+func (entry item) isToolCall() bool {
+	return entry.Type != "userMessage" && entry.Type != "agentMessage" && entry.Type != "imageGeneration"
 }
 
 type chat struct {
@@ -73,10 +79,12 @@ type chat struct {
 	keepItems           bool
 	lastTurnStatus      string
 	lastSubmittedTask   string
+	lastReferences      []messageReference
 	lastActivity        time.Time
 	completedAt         time.Time
 	closed              bool
-	showTools           bool
+	showToolCalls       bool
+	showTools           bool // full output for visible tool calls
 	autoApprove         bool
 	revealTool          bool
 	chartCollapsed      bool
@@ -90,10 +98,11 @@ type chat struct {
 	asyncReplies        []codexAsyncReply
 	asyncReplyRequest   string
 	asyncRetryAfter     string
-	followups           []string
+	followups           []outboundMessage
 	followupRequest     string
 	followupTurn        string
 	draft               []rune
+	draftReferences     []messageReference
 	cursor, scroll      int
 }
 
@@ -105,18 +114,28 @@ func (c *chat) agentKind() core.SourceKind {
 }
 
 func (c *chat) toggleToolDetails() string {
+	if !c.showToolCalls {
+		return local("Enable Show details from F1 to view tool calls.", "请先通过 F1 开启「显示细节」。")
+	}
 	c.showTools = !c.showTools
 	c.scroll, c.revealTool = 0, false
 	if !c.showTools {
 		return local("Tool details collapsed for this window.", "此窗口的工具详情已收起。")
 	}
-	for _, item := range c.items {
-		if item.Type != "userMessage" && item.Type != "agentMessage" {
-			c.revealTool = true
-			return local("Tool details expanded for this window.", "此窗口的工具详情已展开。")
-		}
+	if slices.ContainsFunc(c.items, item.isToolCall) {
+		c.revealTool = true
+		return local("Tool details expanded for this window.", "此窗口的工具详情已展开。")
 	}
 	return local("Tool details expanded. This window has no tool calls yet.", "工具详情已展开，此窗口暂无工具调用。")
+}
+
+func (c *chat) setToolCalls(visible bool) {
+	if c.showToolCalls == visible {
+		return
+	}
+	c.showToolCalls, c.showTools = visible, false
+	c.scroll = 0
+	c.revealTool = visible && slices.ContainsFunc(c.items, item.isToolCall)
 }
 
 func local(en, zh string) string {
@@ -328,13 +347,19 @@ func (c *chat) receive(msg rpcMessage) {
 
 func (c *chat) saveItem(entry item) {
 	switch entry.Type {
-	case "userMessage", "agentMessage", "commandExecution", "fileChange", "mcpToolCall", "webSearch":
+	case "userMessage", "agentMessage", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageGeneration":
 	default:
 		return
 	}
 	if index, ok := c.itemIndex[entry.ID]; ok {
 		if entry.Output == "" {
 			entry.Output = c.items[index].Output
+		}
+		if entry.SavedPath == "" {
+			entry.SavedPath = c.items[index].SavedPath
+		}
+		if entry.MessageID == "" {
+			entry.MessageID = c.items[index].MessageID
 		}
 		c.items[index] = entry
 	} else if entry.ID != "" {
@@ -439,7 +464,7 @@ func (c *chat) handleKey(event *tcell.EventKey) {
 			if c.lastSubmittedTask != "" {
 				instruction += "\n\n" + local("Original request:", "原始请求：") + "\n" + c.lastSubmittedTask
 			}
-			c.startTurn(instruction)
+			c.startTurn(instruction, c.lastReferences...)
 		} else {
 			c.interrupt()
 		}
@@ -505,27 +530,29 @@ func (c *chat) sendDraft() {
 		return
 	}
 	if c.working || c.followupRequest != "" {
-		c.followups = append(c.followups, input)
+		c.followups = append(c.followups, outboundMessage{input, c.draftReferences})
 		c.notice = local("Follow-up queued.", "??????")
 		c.sendFollowups()
-	} else if c.startTurn(input) {
+	} else if c.startTurn(input, c.draftReferences...) {
 		c.lastSubmittedTask = input
+		c.lastReferences = c.draftReferences
 	} else {
 		return
 	}
 	c.draft, c.cursor = nil, 0
+	c.draftReferences = nil
 }
 
-func (c *chat) startTurn(input string) bool {
+func (c *chat) startTurn(input string, references ...messageReference) bool {
 	if !c.ready || c.working || strings.TrimSpace(input) == "" {
 		return false
 	}
 	if c.agentKind() == core.SourceClaude {
-		c.startClaudeTurn(input)
+		c.startClaudeTurn(input, references...)
 		return c.working
 	}
 	c.notice = ""
-	if !c.request("turn/start", c.codexTurnInput(input)) {
+	if !c.request("turn/start", c.codexTurnInput(input, references...)) {
 		return false
 	}
 	c.beginMode()

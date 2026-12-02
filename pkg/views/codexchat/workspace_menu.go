@@ -41,10 +41,10 @@ const (
 	menuModelScope
 	menuModel
 	menuModelText
-	menuRestart
 	menuCloseWindow
 	menuMode
 	menuAutoApprove
+	menuToolCalls
 )
 
 const (
@@ -55,6 +55,7 @@ const (
 	rootRestart
 	rootClose
 	rootMode
+	rootToolCalls
 	rootTokenChart
 	rootAutoApprove
 	rootCloseAll
@@ -79,10 +80,13 @@ type menuRow struct {
 
 func (c *chat) busy() bool { return c.working || len(c.prompts) != 0 }
 
+// canRestart is checked with the session lock held.
+func (c *chat) canRestart() bool { return !c.closed && !c.busy() && !c.connecting }
+
 func (w *workspace) restart(index int) bool {
 	old := w.tabs[index]
 	old.mu.Lock()
-	if old.closed || old.busy() || old.connecting {
+	if !old.canRestart() {
 		old.mu.Unlock()
 		return false
 	}
@@ -95,7 +99,9 @@ func (w *workspace) restart(index int) bool {
 		model: old.model, desiredModel: old.desiredModel, models: old.models, modelProvider: old.modelProvider,
 		modeOverride: old.modeOverride, modeReported: old.modeReported,
 		connecting: true, keepItems: true, lastTurnStatus: old.lastTurnStatus, lastSubmittedTask: old.lastSubmittedTask,
-		showTools: old.showTools, chartCollapsed: old.chartCollapsed, chart: old.chart,
+		lastReferences: old.lastReferences, draftReferences: old.draftReferences,
+		showToolCalls: old.showToolCalls, showTools: old.showTools,
+		chartCollapsed: old.chartCollapsed, chart: old.chart,
 		autoApprove: old.autoApprove,
 		items:       old.items, itemIndex: old.itemIndex, requests: make(map[string]string),
 		draft: old.draft, cursor: old.cursor, scroll: old.scroll, followups: old.followups,
@@ -169,7 +175,7 @@ func (v *workspaceView) closeMenu() {
 func (v *workspaceView) previewWindow() int {
 	var index int
 	switch v.menu.kind {
-	case menuRestart, menuCloseWindow:
+	case menuCloseWindow:
 		index = v.menu.list.Selected
 	case menuModel, menuModelText:
 		index = v.menu.window
@@ -193,10 +199,15 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 			rows = append(rows, menuRow{label: mode.label()})
 		}
 		return local("Work mode", "工作模式"), rows
-	case menuAutoApprove:
+	case menuAutoApprove, menuToolCalls:
 		c := w.tabs[v.fanPane]
 		c.mu.Lock()
 		enabled := c.autoApprove
+		title := local("Auto-approve operations", "自动同意操作")
+		if v.menu.kind == menuToolCalls {
+			enabled = c.showToolCalls
+			title = local("Show details", "显示细节")
+		}
 		c.mu.Unlock()
 		rows := []menuRow{{label: local("Off", "关")}, {label: local("On", "开")}}
 		current := 0
@@ -204,7 +215,7 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 			current = 1
 		}
 		rows[current].detail = "✓"
-		return local("Auto-approve operations", "自动同意操作"), rows
+		return title, rows
 	case menuTheme:
 		var rows []menuRow
 		for _, theme := range visual.Themes() {
@@ -217,17 +228,14 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 		return local("Theme", "主题"), rows
 	case menuModelScope:
 		return local("Window model", "窗口模型"), []menuRow{{label: local("Current window", "当前窗口"), disabled: v.fanPane < 0}, {label: local("All windows", "所有窗口")}}
-	case menuRestart, menuCloseWindow:
+	case menuCloseWindow:
 		rows := make([]menuRow, 0, len(w.tabs))
 		for i, c := range w.tabs {
 			c.mu.Lock()
 			status := c.status().text
-			blocked := v.menu.kind == menuRestart && (c.busy() || c.connecting) || v.menu.kind == menuCloseWindow && c.busy()
+			blocked := c.busy()
 			c.mu.Unlock()
 			rows = append(rows, menuRow{fmt.Sprintf("%d  %s", i+1, filepath.Base(c.project)), status, blocked})
-		}
-		if v.menu.kind == menuRestart {
-			return local("Restart a window", "选择要重启的窗口"), rows
 		}
 		return local("Close window", "关闭窗口"), rows
 	case menuModel, menuModelText:
@@ -264,7 +272,7 @@ func (v *workspaceView) opensSubmenu() bool {
 	switch v.menu.kind {
 	case menuRoot:
 		switch v.menu.list.Selected {
-		case rootTheme, rootModel, rootRestart, rootMode, rootAutoApprove:
+		case rootTheme, rootModel, rootMode, rootAutoApprove, rootToolCalls:
 			return true
 		case rootClose:
 			return v.fanPane < 0
@@ -355,10 +363,13 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			m.notice = local("Unavailable while a window is working or connecting.", "窗口正在工作或连接，暂时无法执行。")
 			if m.kind == menuRoot {
 				m.notice = local("Open a session first.", "请先打开一个会话。")
-				if i == rootCloseAll {
+				switch {
+				case i == rootCloseAll:
 					m.notice = closeAllBlocked()
-				} else if i == rootAutoApprove && len(w.tabs) > 0 {
+				case len(w.tabs) > 0 && (i == rootAutoApprove || i == rootToolCalls || i == rootRestart && v.fanPane < 0):
 					m.notice = local("Focus a window with F4 or F5.", "请按 F4 或 F5 选中一个窗口。")
+				case i == rootRestart && len(w.tabs) > 0:
+					m.notice = local("This window cannot be restarted right now.", "当前窗口暂时无法重启。")
 				}
 			}
 			return nil
@@ -391,7 +402,12 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				}
 				return SessionPageRequest{Home: home, Kind: kind, ReturnTo: v}
 			case rootRestart:
-				v.pushMenu(menuRestart, w.active)
+				if w.restart(v.fanPane) {
+					v.closeMenu()
+					v.focusSince = time.Now()
+				} else {
+					m.notice = local("This window cannot be restarted right now.", "当前窗口暂时无法重启。")
+				}
 			case rootClose:
 				if v.fanPane < 0 {
 					v.pushMenu(menuCloseWindow, w.active)
@@ -407,6 +423,15 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				}
 				c.mu.Unlock()
 				v.pushMenu(menuAutoApprove, selected)
+			case rootToolCalls:
+				c := w.tabs[v.fanPane]
+				c.mu.Lock()
+				selected := 0
+				if c.showToolCalls {
+					selected = 1
+				}
+				c.mu.Unlock()
+				v.pushMenu(menuToolCalls, selected)
 			case rootMode:
 				c := w.tabs[v.fanPane]
 				c.mu.Lock()
@@ -430,6 +455,12 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			c.setAutoApprove(i == 1)
 			c.mu.Unlock()
 			v.popMenu()
+		case menuToolCalls:
+			c := w.tabs[v.fanPane]
+			c.mu.Lock()
+			c.setToolCalls(i == 1)
+			c.mu.Unlock()
+			v.closeMenu()
 		case menuMode:
 			c := w.tabs[v.fanPane]
 			c.mu.Lock()
@@ -466,13 +497,6 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				v.menu.allModels = all
 			} else {
 				v.stageModel(m.window, rows[i].label)
-			}
-		case menuRestart:
-			if w.restart(i) {
-				v.closeMenu()
-				v.focusSince = time.Now()
-			} else {
-				m.notice = local("This window cannot be restarted right now.", "该窗口暂时无法重启。")
 			}
 		case menuCloseWindow:
 			v.closeSelectedWindow(i)

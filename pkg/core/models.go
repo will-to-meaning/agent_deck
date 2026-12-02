@@ -72,6 +72,7 @@ type ActiveSession struct {
 
 // SessionMessage represents a single message in a session conversation
 type SessionMessage struct {
+	ID      string
 	Role    string    // "user" or "assistant"
 	Content string    // extracted text content
 	Time    time.Time // message timestamp

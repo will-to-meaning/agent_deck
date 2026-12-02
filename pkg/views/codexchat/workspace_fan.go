@@ -18,7 +18,9 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 	open, running := v.workspace.exitStatus()
 	empty := open == 0
 	canToggle := v.fanPane >= 0 && v.fanPane < open && !v.workspace.overview
-	state, mode := "", ""
+	state, mode, detailsState := "", "", ""
+	canRestart := false
+	closeLabel := local("Close window", "关闭窗口")
 	tokenChartLabel := local("Show Token chart", "显示 Token 图表")
 	if !empty {
 		c := v.workspace.tabs[v.workspace.active]
@@ -29,12 +31,18 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		c.mu.Unlock()
 	}
 	if canToggle {
+		closeLabel = local("Close current window", "关闭当前窗口")
 		c := v.workspace.tabs[v.fanPane]
 		c.mu.Lock()
+		canRestart = c.canRestart()
 		mode = c.nextMode().label()
 		state = local("Off", "关")
 		if c.autoApprove {
 			state = local("On", "开")
+		}
+		detailsState = local("Off", "关")
+		if c.showToolCalls {
+			detailsState = local("On", "开")
 		}
 		c.mu.Unlock()
 	}
@@ -43,9 +51,10 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		{label: local("Window model", "窗口模型"), disabled: empty},
 		{label: local("Open session", "打开会话")},
 		{label: local("Open new project", "打开新项目")},
-		{label: local("Restart window", "重启窗口"), disabled: empty},
-		{label: local("Close window", "关闭窗口"), disabled: empty},
+		{label: local("Restart current window", "重启当前窗口"), disabled: !canRestart},
+		{label: closeLabel, disabled: empty},
 		{label: local("Work mode", "工作模式"), detail: mode, disabled: !canToggle},
+		{label: local("Show details", "显示细节"), detail: detailsState, disabled: !canToggle},
 		{label: tokenChartLabel, disabled: empty},
 		{label: local("Auto-approve operations", "自动同意操作"), detail: state, disabled: !canToggle},
 		{label: local("Close all windows and quit", "关闭所有窗口并退出"), disabled: running > 0},

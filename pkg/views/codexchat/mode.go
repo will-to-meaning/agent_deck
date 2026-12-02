@@ -97,8 +97,8 @@ func (c *chat) claudeModeFlag() string {
 	}
 }
 
-func (c *chat) codexTurnInput(input string) map[string]any {
-	params := c.codexInput(input)
+func (c *chat) codexTurnInput(input string, references ...messageReference) map[string]any {
+	params := c.codexInput(input, references...)
 	if c.modeOverride != "" && c.model != "" {
 		params["collaborationMode"] = map[string]any{
 			"mode": c.modeOverride,

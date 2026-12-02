@@ -7,7 +7,40 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
 )
+
+func clickWorkspace(t *testing.T, v *workspaceView, x, y int) {
+	t.Helper()
+	for _, buttons := range []tcell.ButtonMask{tcell.Button1, tcell.ButtonNone} {
+		if err := v.HandleEvent(tcell.NewEventMouse(x, y, buttons, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTranscriptBubblesAlignBySpeakerAndFitWideCharacters(t *testing.T) {
+	const width = 32
+	c := &chat{}
+	own := item{Type: "userMessage"}
+	own.Content = append(own.Content, struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{"text", strings.Repeat("你好", 10) + "\n第二行"})
+	ownRows := c.transcriptRows(own, width)
+	if ownRows[0].x <= 0 || ownRows[0].x+textwidth.StringWidth(ownRows[0].text) != width || len(ownRows) < 5 {
+		t.Fatalf("user message should wrap in a bubble aligned to the right: %+v", ownRows)
+	}
+	for _, row := range ownRows[1 : len(ownRows)-1] {
+		if row.bubble == nil || row.x+textwidth.StringWidth(row.text) > width-2 {
+			t.Fatal("a wrapped user line should fit inside the bubble")
+		}
+	}
+	otherRows := c.transcriptRows(item{Type: "agentMessage", Text: "Hello"}, width)
+	if otherRows[0].x != 0 || otherRows[1].x != 2 || otherRows[1].text != "Hello" {
+		t.Fatalf("agent messages should begin at the left: %+v", otherRows)
+	}
+}
 
 func TestVisualizationRendersClickableTitle(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
@@ -36,23 +69,58 @@ func TestVisualizationRendersClickableTitle(t *testing.T) {
 	if link.path != path || r != '\u2197' || attr&tcell.AttrUnderline == 0 {
 		t.Fatalf("expected underlined link at the rendered position: %+v", link)
 	}
-	if err := v.HandleEvent(tcell.NewEventMouse(link.x, link.y, tcell.Button1, 0)); err != nil {
-		t.Fatal(err)
-	}
+	clickWorkspace(t, v, link.x, link.y)
 	if !strings.Contains(v.message, filepath.Base(path)) {
 		t.Fatalf("click should report file open failures, got %q", v.message)
 	}
 }
 
-func TestVisualizationIgnoresNonHTMLTargets(t *testing.T) {
+func TestVisualizationIgnoresUnsupportedAndRemoteTargets(t *testing.T) {
 	root := t.TempDir()
-	for _, path := range []string{"preview.exe", "https://example.test/demo.html", "//remote/share/test.html"} {
+	for _, path := range []string{"preview.exe", "https://example.test/demo.html", "//remote/share/test.html", "https://example.test/photo.png"} {
 		if got := visualizationPath(root, path); got != "" {
 			t.Errorf("unexpected target for %q: %q", path, got)
 		}
 	}
 	if got := visualizationPath(root, "test page.html"); got != filepath.Join(root, "test page.html") {
 		t.Errorf("relative preview resolved to %q", got)
+	}
+}
+
+func TestGeneratedImageAndMarkdownImageAreClickableWithToolsHidden(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(100, 28)
+	project := t.TempDir()
+	path := filepath.Join(project, "generated image.png")
+	c := &chat{ready: true, project: project, threadID: "test", itemIndex: make(map[string]int)}
+	data, err := json.Marshal(map[string]any{
+		"threadId": c.threadID,
+		"item": map[string]string{
+			"type": "imageGeneration", "id": "image", "status": "completed", "savedPath": path,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.receive(rpcMessage{Method: "item/completed", Params: data})
+	c.saveItem(item{ID: "message", Type: "agentMessage", Text: "![](photo%20preview.webp)"})
+	v := &workspaceView{screen: screen, workspace: &workspace{tabs: []*chat{c}, motionOff: true}}
+	defer v.stopFrame()
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.visualizations) != 2 || v.visualizations[0].path != path ||
+		v.visualizations[1].path != filepath.Join(project, "photo preview.webp") || !v.visualizationMouse {
+		t.Fatalf("generated image and Markdown image should be clickable: %+v", v.visualizations)
+	}
+	link := v.visualizations[0]
+	clickWorkspace(t, v, link.x, link.y)
+	if !strings.Contains(v.message, filepath.Base(path)) {
+		t.Fatalf("click should try to open the local image, got %q", v.message)
 	}
 }
 
@@ -78,9 +146,7 @@ func TestMarkdownPreviewIsClickableWithWindowsDrivePrefix(t *testing.T) {
 		t.Fatalf("expected the rendered Markdown link to point at %q, got %+v", path, v.visualizations)
 	}
 	link := v.visualizations[0]
-	if err := v.HandleEvent(tcell.NewEventMouse(link.x+2, link.y, tcell.Button1, 0)); err != nil {
-		t.Fatal(err)
-	}
+	clickWorkspace(t, v, link.x+2, link.y)
 	if !strings.Contains(v.message, filepath.Base(path)) {
 		t.Fatalf("click should try the decoded target, got %q", v.message)
 	}

@@ -62,7 +62,9 @@ func (v *workspaceView) Render() error {
 	w := v.workspace
 	v.statusAnimating = false
 	v.visualizations = v.visualizations[:0]
-	defer v.updateVisualizationMouse()
+	v.selectionRows = v.selectionRows[:0]
+	v.referenceCloseHits = v.referenceCloseHits[:0]
+	defer v.updateTranscriptMouse()
 	width, height := screen.Size()
 	now := time.Now()
 	screen.Fill(' ', baseStyle)
@@ -138,7 +140,23 @@ func (v *workspaceView) Render() error {
 		framed := entry.framed
 		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing}
 		if !entry.reveal {
-			pane.addVisualization = func(link visualizationHit) { v.visualizations = append(v.visualizations, link) }
+			pane.addTranscriptRow = func(x, y int, row transcriptRow, message *transcriptMessage) {
+				hitX, hitWidth := x, textwidth.StringWidth(row.text)
+				if row.bubble != nil {
+					hitX, hitWidth = x-row.x+row.bubble.x, row.bubble.width
+				}
+				v.selectionRows = append(v.selectionRows, selectionRow{
+					pane: c, bounds: content, x: x, y: y,
+					hitX: hitX, hitWidth: hitWidth, message: message, border: row.border,
+					text: row.text, continuation: row.continuation,
+				})
+				if row.page != "" {
+					v.visualizations = append(v.visualizations, visualizationHit{x, y, textwidth.StringWidth(row.text), row.page})
+				}
+			}
+			pane.addReferenceClose = func(x, y, width int) {
+				v.referenceCloseHits = append(v.referenceCloseHits, referenceCloseHit{pane: c, x: x, y: y, width: width})
+			}
 		}
 
 		var top, bottom int
@@ -169,7 +187,11 @@ func (v *workspaceView) Render() error {
 			v.drawPaneFrame(bounds, focused, flashing, elapsed)
 		}
 	}
-	if v.ctrlHintReady && v.menu.kind == menuNone && !v.closingAll && len(w.tabs) > 1 && nativeCtrlDown() {
+	v.visitTranscriptSelection(func(x, y int, _ rune) {
+		r, comb, style, _ := screen.GetContent(x, y)
+		screen.SetContent(x, y, r, comb, style.Reverse(true))
+	})
+	if v.ctrlHintReady && v.menu.kind == menuNone && !v.closingAll && !v.selection.dragged && len(w.tabs) > 1 && nativeCtrlDown() {
 		v.drawCtrlHint(area)
 	}
 	if left := time.Until(v.modelToastUntil); left > 0 {
@@ -203,6 +225,8 @@ func (v *workspaceView) Render() error {
 	if v.closingAll {
 		footer = local("Closing windows…", "正在逐个关闭窗口…")
 	}
+	v.renderTranscriptMenu(now)
+	v.renderTranscriptFlight(now)
 	v.renderWorkspaceFooter(width, height-1, footer, now)
 	return nil
 }
@@ -417,7 +441,8 @@ type paneScreen struct {
 	focusElapsed        time.Duration
 	statusFrameAt       time.Time
 	statusPhase         time.Duration
-	addVisualization    func(visualizationHit)
+	addTranscriptRow    func(x, y int, row transcriptRow, message *transcriptMessage)
+	addReferenceClose   func(x, y, width int)
 }
 
 func (p *paneScreen) Size() (int, int) { return p.width, p.height }

@@ -371,6 +371,10 @@ type workspaceView struct {
 	rawCRAt            time.Time
 	visualizations     []visualizationHit
 	visualizationMouse bool
+	selectionRows      []selectionRow
+	referenceCloseHits []referenceCloseHit
+	selection          transcriptSelection
+	transcriptFlight   transcriptFlight
 }
 
 func (v *workspaceView) Metadata() views.Metadata {
@@ -419,6 +423,10 @@ func (v *workspaceView) Cleanup() error {
 		v.visualizationMouse = false
 	}
 	v.visualizations = nil
+	v.selectionRows = nil
+	v.referenceCloseHits = nil
+	v.selection = transcriptSelection{}
+	v.transcriptFlight = transcriptFlight{}
 	v.screen.HideCursor()
 	return nil
 }
@@ -429,6 +437,8 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 	case nil:
 		return errBack
 	case *tcell.EventResize:
+		v.selection = transcriptSelection{}
+		v.transcriptFlight = transcriptFlight{}
 		v.screen.Sync()
 	case *tcell.EventPaste:
 		if !v.tokenDetails {
@@ -462,7 +472,10 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			}
 		}
 	case *tcell.EventMouse:
-		v.clickVisualization(event)
+		if action := v.handleTranscriptMouse(event); action != transcriptNoAction {
+			x, y := event.Position()
+			v.runTranscriptAction(action, x, y)
+		}
 	case *tcell.EventKey:
 		v.ctrlLastInput = time.Now()
 		v.ctrlHintReady = false
@@ -473,6 +486,18 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		if v.closingAll {
 			return nil
 		}
+		if v.selection.dragged || v.selection.text != "" {
+			switch event.Key() {
+			case tcell.KeyCtrlC:
+				v.copyTranscriptSelection()
+				return nil
+			case tcell.KeyEscape:
+				v.selection = transcriptSelection{}
+				v.message = ""
+				return nil
+			}
+		}
+		v.selection = transcriptSelection{}
 		if v.tokenDetails {
 			switch event.Key() {
 			case tcell.KeyEscape, tcell.KeyF3:
@@ -524,6 +549,12 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 				if len(c.prompts) > 0 {
 					c.handlePrompt(event)
 					c.mu.Unlock()
+					return nil
+				}
+				if len(c.draftReferences) > 0 {
+					c.draftReferences = nil
+					c.mu.Unlock()
+					v.message = ""
 					return nil
 				}
 				c.mu.Unlock()

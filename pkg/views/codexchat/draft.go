@@ -198,23 +198,33 @@ func (v *workspaceView) flushBufferedDraft() {
 	v.bufferedDraft = nil
 }
 
-func (c *chat) compactDraft() bool {
-	if c.cursor != len(c.draft) {
-		return false
-	}
-	if len(c.draft) >= 1200 {
-		return true
-	}
-	lines := 1
-	for _, r := range c.draft {
-		if r == '\n' {
-			lines++
-			if lines > 6 {
-				return true
+type draftLayout struct {
+	lines     []draftLine
+	cursorRow int
+	rows      int
+	compact   bool
+}
+
+func (c *chat) layoutDraft(width, height int) draftLayout {
+	limit := max(1, height/2)
+	lines, cursorRow := c.draftLines()
+	if c.cursor == len(c.draft) {
+		available := max(1, width-7)
+		projected := len(lines)
+		for _, line := range lines {
+			if projected > limit {
+				break
+			}
+			if (line.end-line.start)*4 > available {
+				cells := textwidth.StringWidth(displayDraft(c.draft[line.start:line.end]))
+				projected += max(0, (cells-1)/available)
 			}
 		}
+		if projected > limit {
+			return draftLayout{rows: 3, compact: true}
+		}
 	}
-	return false
+	return draftLayout{lines: lines, cursorRow: cursorRow, rows: min(len(lines), limit)}
 }
 
 func (c *chat) renderCompactDraft(width, y int) {
