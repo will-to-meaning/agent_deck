@@ -63,11 +63,27 @@ type Source interface {
 
 // CurrentSource returns the source selected in the config.
 func CurrentSource() Source {
+	return ConfiguredSource(GetConfig().GetSource())
+}
+
+// ConfiguredSource returns the configured data directory for one agent.
+func ConfiguredSource(kind SourceKind) Source {
 	cfg := GetConfig()
-	if cfg.GetSource() == SourceCodex {
+	if kind == SourceCodex {
 		return NewCodexDir(cfg.GetCodexDir())
 	}
 	return NewClaudeDir(cfg.GetClaudeDir())
+}
+
+// AvailableSourceKinds lists the installed data sources in display order.
+func AvailableSourceKinds() []SourceKind {
+	var kinds []SourceKind
+	for _, kind := range []SourceKind{SourceCodex, SourceClaude} {
+		if SourceAvailable(kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // SourceAt opens the specified agent data directory.

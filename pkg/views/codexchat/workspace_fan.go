@@ -19,6 +19,15 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 	empty := open == 0
 	canToggle := v.fanPane >= 0 && v.fanPane < open && !v.workspace.overview
 	state, mode := "", ""
+	tokenChartLabel := local("Show Token chart", "显示 Token 图表")
+	if !empty {
+		c := v.workspace.tabs[v.workspace.active]
+		c.mu.Lock()
+		if !c.chartCollapsed && v.canExpandPaneTokenChart(c) {
+			tokenChartLabel = local("Hide Token chart", "收起 Token 图表")
+		}
+		c.mu.Unlock()
+	}
 	if canToggle {
 		c := v.workspace.tabs[v.fanPane]
 		c.mu.Lock()
@@ -37,6 +46,7 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		{label: local("Restart window", "重启窗口"), disabled: empty},
 		{label: local("Close window", "关闭窗口"), disabled: empty},
 		{label: local("Work mode", "工作模式"), detail: mode, disabled: !canToggle},
+		{label: tokenChartLabel, disabled: empty},
 		{label: local("Auto-approve operations", "自动同意操作"), detail: state, disabled: !canToggle},
 		{label: local("Close all windows and quit", "关闭所有窗口并退出"), disabled: running > 0},
 	}
@@ -191,8 +201,12 @@ func (v *workspaceView) fanArea(width, height int) visual.FanRect {
 	area := paneBounds{y: workspaceTop, width: width, height: height - workspaceTop - 1}
 	w := v.workspace
 	if v.fanPane >= 0 && v.fanPane < len(w.tabs) {
-		panes, start := arrangePanes(area, len(w.tabs), v.fanPane, w.split)
-		if index := v.fanPane - start; index >= 0 && index < len(panes) {
+		focus := v.fanPane
+		if w.sidebar {
+			focus = w.active
+		}
+		panes, start := w.layout(focus).boxes(area)
+		if index := v.fanPane - start; index >= 0 && index < len(panes) && panes[index].height > 0 {
 			area = panes[index]
 		}
 	}

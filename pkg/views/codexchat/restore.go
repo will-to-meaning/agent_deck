@@ -25,10 +25,11 @@ type workspaceSnapshot struct {
 	Focused  int         `json:"focused"`
 	Split    bool        `json:"split"`
 	Overview bool        `json:"overview"`
+	Sidebar  bool        `json:"sidebar,omitempty"`
 }
 
 func (w *workspace) snapshot() workspaceSnapshot {
-	saved := workspaceSnapshot{Split: w.split, Overview: w.overview}
+	saved := workspaceSnapshot{Split: w.split, Overview: w.overview, Sidebar: w.sidebar}
 	for i, c := range w.tabs {
 		c.mu.Lock()
 		pane := savedPane{Agent: c.agentKind(), Home: c.home, Project: c.project, Session: c.sessionID}
@@ -96,7 +97,7 @@ func writeWorkspaceSnapshot(path string, saved workspaceSnapshot) error {
 // an empty workspace.
 func SavedWorkspaceEntry() (views.Metadata, bool) {
 	entry := views.Metadata{
-		ID: RestoreViewID, NameEn: "Open Last Workspace", NameZh: "打开上次工作区",
+		ID: RestoreViewID, NameEn: "Restore Last Workspace", NameZh: "恢复上次工作区",
 		DescEn: "Reopen the projects and sessions from your last workspace",
 		DescZh: "恢复上次打开的项目、会话和窗口布局",
 	}
@@ -133,6 +134,7 @@ func NewRestoredWorkspace() views.View {
 	}
 	liveWorkspace.active = min(plan.focused, max(len(liveWorkspace.tabs)-1, 0))
 	liveWorkspace.split, liveWorkspace.overview = saved.Split, saved.Split && saved.Overview
+	liveWorkspace.sidebar = saved.Split && saved.Sidebar && !liveWorkspace.overview
 	if plan.skipped+plan.newSessions > 0 {
 		v.message = fmt.Sprintf(local(
 			"Restored %d windows · %d unavailable projects skipped · %d missing sessions opened as new",

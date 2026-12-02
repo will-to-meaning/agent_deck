@@ -15,7 +15,7 @@ func TestClosingAllSavesWorkspaceBeforeRemovingPanes(t *testing.T) {
 	w := &workspace{tabs: []*chat{
 		{kind: core.SourceCodex, project: "client", home: "codex", threadID: "old", used: true, autoApprove: true},
 		{kind: core.SourceClaude, project: "server", home: "claude", threadID: "not-persisted"},
-	}, active: 1, split: true, motionOff: true}
+	}, active: 1, split: true, sidebar: true, motionOff: true}
 	v := &workspaceView{workspace: w}
 	for _, key := range []tcell.Key{tcell.KeyF1, tcell.KeyUp, tcell.KeyEnter} {
 		if err := v.HandleEvent(tcell.NewEventKey(key, 0, 0)); err != nil {
@@ -29,13 +29,14 @@ func TestClosingAllSavesWorkspaceBeforeRemovingPanes(t *testing.T) {
 		t.Fatalf("expected to quit: %v", err)
 	}
 	saved := w.exitSnapshot()
-	if len(w.tabs) != 0 || len(saved.Panes) != 2 || saved.Focused != 1 || !saved.Split ||
+	if len(w.tabs) != 0 || len(saved.Panes) != 2 || saved.Focused != 1 || !saved.Split || !saved.Sidebar ||
 		saved.Panes[0].Session != "old" || saved.Panes[1].Session != "" {
 		t.Fatalf("close-all lost its original open windows: %+v", saved)
 	}
 	path := filepath.Join(t.TempDir(), "workspace.json")
 	for _, split := range []bool{false, true} {
 		saved.Split = split
+		saved.Sidebar = split
 		if err := writeWorkspaceSnapshot(path, saved); err != nil {
 			t.Fatal(err)
 		}

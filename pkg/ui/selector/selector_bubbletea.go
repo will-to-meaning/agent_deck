@@ -14,55 +14,29 @@ import (
 
 // BubbleTeaSelector is the Bubble Tea version of selector
 type BubbleTeaSelector struct {
-	viewList    []views.Metadata
-	extraViews  []views.Metadata
-	selectedIdx int
-	width       int
-	height      int
-	spinner     *animation.Spinner
-	trans       *transition // page transition in progress, nil when idle
-	notice      string      // one-off message shown under the title
+	viewList         []views.Metadata
+	selectedIdx      int
+	width            int
+	height           int
+	spinner          *animation.Spinner
+	trans            *transition // page transition in progress, nil when idle
+	running, waiting int
 }
 
 // NewBubbleTeaSelector creates a new Bubble Tea selector
-func NewBubbleTeaSelector(extraViews ...views.Metadata) *BubbleTeaSelector {
+func NewBubbleTeaSelector(entries ...views.Metadata) *BubbleTeaSelector {
 	s := &BubbleTeaSelector{
 		selectedIdx: 0,
 		spinner:     animation.NewSpinner(),
-		extraViews:  extraViews,
+		viewList:    entries,
 	}
-	s.loadViews()
 	s.spinner.Start()
 	return s
 }
 
-// loadViews refreshes the menu metadata for the current data source.
-func (s *BubbleTeaSelector) loadViews() {
-	s.viewList = append(views.GetRegistry().GetAll(), s.extraViews...)
-	s.selectedIdx = min(s.selectedIdx, len(s.viewList)-1)
-}
-
-// toggleSource switches between Claude Code and Codex, keeping the cursor on
-// the same view when it exists in both menus.
-func (s *BubbleTeaSelector) toggleSource() {
-	cfg := core.GetConfig()
-	next := core.SourceCodex
-	if cfg.GetSource() == core.SourceCodex {
-		next = core.SourceClaude
-	}
-	dir := cfg.GetClaudeDir()
-	if next == core.SourceCodex {
-		dir = cfg.GetCodexDir()
-	}
-	if !core.SourceAvailable(next) {
-		s.notice = fmt.Sprintf(i18n.MsgSourceMissing.Get(), next.Label(), dir)
-		return
-	}
-	s.notice = ""
-	current := s.GetSelectedViewID()
-	_ = cfg.SetSource(next)
-	s.loadViews()
-	s.SelectByID(current)
+// SetActivity updates the live workspace status at the top of the homepage.
+func (s *BubbleTeaSelector) SetActivity(running, waiting int) {
+	s.running, s.waiting = running, waiting
 }
 
 // SelectByID moves the selection to the view with the given ID. Unknown IDs
@@ -103,10 +77,6 @@ func (s *BubbleTeaSelector) HandleKey(msg tea.KeyMsg) int {
 
 	case "enter":
 		return s.selectedIdx // Select
-
-	case "f1":
-		s.toggleSource()
-		return -3 // Refresh
 
 	case "t", "T":
 		// Toggle language
@@ -192,13 +162,11 @@ func (s *BubbleTeaSelector) compose() (lines []string, selRow int, ok bool) {
 }
 
 func (s *BubbleTeaSelector) headerLines() []menuLine {
-	title := i18n.AppTitle.Get()
-	if core.GetConfig().GetSource() == core.SourceCodex {
-		title = i18n.AppTitleCodex.Get()
-	}
-	sub := s.centerStyledText(core.VersionLabel(), ansiGray)
-	if s.notice != "" {
-		sub = s.centerStyledText(s.notice, ansiWarn)
+	const title = "AgentDeck"
+	status := fmt.Sprintf((i18n.Text{En: "%d running · %d waiting", Zh: "%d 运行中 · %d 等待输入"}).Get(), s.running, s.waiting)
+	sub := s.centerStyledText(core.VersionLabel()+" · "+status, ansiGray)
+	if s.waiting > 0 {
+		sub = s.centerStyledText(core.VersionLabel()+" · "+status, ansiWarn)
 	}
 	return []menuLine{
 		{text: ""},
@@ -217,11 +185,15 @@ func (s *BubbleTeaSelector) footerLines() []menuLine {
 			desc = view.DescEn
 		}
 	}
+	hint := (i18n.Text{En: "↑↓ Select · Enter Open · F1 Agents · T Language · Esc Exit", Zh: "↑↓ 选择 · Enter 打开 · F1 管理 Agent · T 语言 · Esc 退出"}).Get()
+	if s.waiting > 0 {
+		hint = (i18n.Text{En: "Tab Waiting pane · ↑↓ Select · Enter Open · F1 Agents · Esc Exit", Zh: "Tab 跳转等待窗口 · ↑↓ 选择 · Enter 打开 · F1 管理 Agent · Esc 退出"}).Get()
+	}
 	return []menuLine{
 		{text: s.horizontalLine()},
 		{text: s.centerText(desc)},
 		{text: s.horizontalLine()},
-		{text: s.centerText(i18n.HintNavigation.Get())},
+		{text: s.centerText(hint)},
 	}
 }
 

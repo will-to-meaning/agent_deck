@@ -2,7 +2,6 @@ package settings
 
 import (
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -17,6 +16,7 @@ import (
 type SettingsView struct {
 	screen tcell.Screen
 	config *core.Config
+	source core.Source
 	width  int
 	height int
 
@@ -39,6 +39,10 @@ func NewSettingsView() views.View {
 	return &SettingsView{
 		config: core.GetConfig(),
 	}
+}
+
+func NewAgentSettingsView(source core.Source) views.View {
+	return &SettingsView{config: core.GetConfig(), source: source}
 }
 
 func (v *SettingsView) Metadata() views.Metadata {
@@ -64,9 +68,8 @@ func (v *SettingsView) Init(screen tcell.Screen) error {
 // the same line number where possible.
 func (v *SettingsView) reload() {
 	v.settings, v.loadErr = nil, nil
-	if v.config.GetSource() != core.SourceCodex {
-		path := filepath.Join(v.config.GetClaudeDir(), "settings.json")
-		v.settings, v.loadErr = core.LoadClaudeSettings(path)
+	if v.source != nil && v.source.Kind() == core.SourceClaude {
+		v.settings, v.loadErr = core.LoadClaudeSettings(v.source.ConfigPath())
 	}
 	v.rows = v.buildRows()
 	if v.selected >= len(v.rows) || !v.rows[v.selected].selectable() {
@@ -114,7 +117,11 @@ func (v *SettingsView) Render() error {
 		return nil
 	}
 
-	v.drawCenteredText(1, i18n.ViewSettings.Get(), tcell.StyleDefault.
+	title := i18n.ViewSettings.Get()
+	if v.source != nil {
+		title = v.source.Kind().Label() + " · " + title
+	}
+	v.drawCenteredText(1, title, tcell.StyleDefault.
 		Foreground(tcell.ColorLightGreen).Bold(true))
 	v.drawHorizontalLine(3)
 

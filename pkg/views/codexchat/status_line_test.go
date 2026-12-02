@@ -24,6 +24,12 @@ func TestRunningStatusFlowsAndCompletionKeepsGreenCheck(t *testing.T) {
 		pane.statusFrameAt = at
 		c.renderStatusLine(width)
 		_, _, style, _ := screen.GetContent(width/2, 1)
+		_, background, _ := style.Decompose()
+		_, _, rowStyle, _ := screen.GetContent(width-2, 1)
+		_, rowBackground, _ := rowStyle.Decompose()
+		if background != rowBackground {
+			t.Fatal("the status text should share the surrounding title background")
+		}
 		if !pane.dimmed {
 			t.Fatal("drawing the status leaked into the pane's focus styling")
 		}
@@ -33,14 +39,14 @@ func TestRunningStatusFlowsAndCompletionKeepsGreenCheck(t *testing.T) {
 	begin := time.Unix(0, int64(visual.CrossingPeriod))
 	first, second := frame(begin), frame(begin.Add(visual.CrossingPeriod/2))
 	if first[0] == second[0] || first[1] == second[1] {
-		t.Fatal("the crossing bands should change both the badge and the frame")
+		t.Fatal("the crossing bands should change both the text and the frame")
 	}
 	// In overview, both bands still run through the title row.
 	pane.focused = false
 	screen.Clear()
 	first, second = frame(begin), frame(begin.Add(visual.CrossingPeriod/2))
 	if first[0] == second[0] {
-		t.Fatal("overview should animate the Running badge")
+		t.Fatal("overview should animate the Running text")
 	}
 	if r, _, _, _ := screen.GetContent(width/2, 0); r != ' ' {
 		t.Fatal("overview should leave the title unframed")
@@ -70,7 +76,7 @@ func TestRunningStatusFlowsAndCompletionKeepsGreenCheck(t *testing.T) {
 		t.Fatalf("completion should begin with a convergence marker, got %q", r)
 	}
 	settled := frame(now.Add(visual.MergeDuration))
-	if fg, _, _ := settled[1].Decompose(); fg != inkColor(ink.Success) {
+	if fg, _, _ := settled[1].Decompose(); fg != dimColor(inkColor(ink.Success), ink.Text, .32) {
 		t.Fatal("the completed title frame should settle in green")
 	}
 	if r, fg := marker(); r != '✓' || fg != inkColor(ink.Success) || c.statusAnimationActive(now.Add(visual.MergeDuration)) {
@@ -79,5 +85,9 @@ func TestRunningStatusFlowsAndCompletionKeepsGreenCheck(t *testing.T) {
 	frame(time.Time{})
 	if r, _ := marker(); r != '✓' {
 		t.Fatalf("reduced motion should show the final check immediately, got %q", r)
+	}
+	for _, status := range []string{"interrupted", "failed", ""} {
+		c.lastTurnStatus = status
+		frame(time.Time{})
 	}
 }

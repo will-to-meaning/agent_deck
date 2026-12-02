@@ -22,8 +22,12 @@ type GuideView struct {
 }
 
 func NewGuideView() views.View {
+	return NewAgentGuideView(core.GetConfig().GetSource())
+}
+
+func NewAgentGuideView(kind core.SourceKind) views.View {
 	return &GuideView{
-		source: core.GetConfig().GetSource(),
+		source: kind,
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
 	visual "github.com/will-to-meaning/terminal_visuals"
 )
@@ -81,9 +80,9 @@ func (c *chat) renderStatusLine(width int) {
 	if pane != nil && pane.focused && !pane.statusFrameAt.IsZero() && status.mark != '●' {
 		focusLight = focusSweep.At(pane.focusElapsed, width)
 	}
-	styles := make([]tcell.Style, width)
+	rowStyle := baseStyle.Background(inkColor(background))
 	dimmed := pane != nil && pane.dimmed
-	for x := range styles {
+	for x := range width {
 		inBadge := x >= badgeStart && x < badgeEnd
 		a, b := left.Strength(x), right.Strength(x)
 		edge := visual.Mix(frameColor, leftColor, a)
@@ -101,41 +100,24 @@ func (c *chat) renderStatusLine(width int) {
 			c.screen.SetContent(x, 0, top, nil, frame)
 			c.screen.SetContent(x, 2, bottom, nil, frame)
 		}
-		tint := visual.Mix(background, leftColor, a*(.48+.20*recent))
-		tint = visual.Mix(tint, rightColor, b*(.48+.20*recent))
 		r := ' '
-		style := baseStyle.Foreground(inkColor(visual.Mix(leftColor, rightColor, b/max(a+b, .001))))
-		switch {
-		case inBadge:
-			from := ink.Raised
-			if status.mark == '✓' {
-				from = visual.Mix(from, ink.Success, .27)
-			} else if status.mark == '●' {
-				from = visual.Mix(from, flowCyan, .17)
-			}
-			tint = visual.Mix(from, tint, max(a, b)*.7)
-			tint = visual.Mix(tint, ink.Highlight, flash*.35*max(a, b))
-		case max(a, b) > .60:
+		style := rowStyle
+		if !inBadge && max(a, b) > .60 {
 			r = '╍'
-		}
-		styles[x] = style.Background(inkColor(tint))
-		if dimmed {
-			pane.dimmed = !inBadge
+			color := visual.Mix(leftColor, rightColor, b/(a+b))
+			style = style.Foreground(inkColor(visual.Mix(color, ink.Highlight, recent*.35)))
 		}
 		if framed && (x == 0 || x == width-1) {
 			c.screen.SetContent(x, 1, '│', nil, frame)
 		} else {
-			c.screen.SetContent(x, 1, r, nil, styles[x])
+			c.screen.SetContent(x, 1, r, nil, style)
 		}
-	}
-	if dimmed {
-		pane.dimmed = true
 	}
 	leftText := agent
 	if project := filepath.Base(c.project); textwidth.StringWidth(leftText)+4 < badgeStart-2 {
 		leftText += " / " + project
 	}
-	c.drawHeaderText(1, badgeStart-2, leftText, inkColor(ink.Text), styles)
+	textwidth.Draw(c.screen, 1, 1, textwidth.Truncate(leftText, badgeStart-2), rowStyle.Foreground(inkColor(ink.Text)).Bold(true))
 	settings := mode
 	if c.autoApprove {
 		settings += local(" / Auto-approve", " / 自动同意")
@@ -147,28 +129,18 @@ func (c *chat) renderStatusLine(width int) {
 		settings += " → " + c.pendingModel
 	}
 	settings = textwidth.Truncate(settings, width-badgeEnd-2)
-	c.drawHeaderText(width-1-textwidth.StringWidth(settings), textwidth.StringWidth(settings), settings, inkColor(ink.Muted), styles)
+	textwidth.Draw(c.screen, width-1-textwidth.StringWidth(settings), 1, settings, rowStyle.Foreground(inkColor(ink.Muted)).Bold(true))
+	statusColor := status.color
+	if status.mark == '●' && pane != nil && !pane.statusFrameAt.IsZero() {
+		mid := badgeStart + badgeWidth/2
+		color := visual.Mix(frameColor, leftColor, left.Strength(mid))
+		statusColor = inkColor(visual.Mix(color, rightColor, right.Strength(mid)))
+	}
+	statusStyle := rowStyle.Foreground(statusColor).Bold(true)
 	if dimmed {
+		statusStyle = statusStyle.Background(dimColor(inkColor(background), ink.Background, .30))
 		pane.dimmed = false
 		defer func() { pane.dimmed = true }()
 	}
-	c.drawHeaderText(badgeStart+1, badgeWidth-2, string(marker)+" "+label, status.color, styles)
-}
-
-func (c *chat) drawHeaderText(x, available int, text string, color tcell.Color, styles []tcell.Style) {
-	if available <= 0 {
-		return
-	}
-	end := x + available
-	for _, r := range textwidth.Truncate(text, available) {
-		cells := textwidth.StringWidth(string(r))
-		if cells == 0 {
-			continue
-		}
-		if x+cells > end {
-			break
-		}
-		c.screen.SetContent(x, 1, r, nil, styles[x].Foreground(color).Bold(true))
-		x += cells
-	}
+	textwidth.Draw(c.screen, badgeStart+1, 1, string(marker)+" "+label, statusStyle)
 }

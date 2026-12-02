@@ -15,9 +15,14 @@ const (
 )
 
 type paneLayout struct {
-	tabs   []*chat
-	active int
-	split  bool
+	tabs    []*chat
+	active  int
+	split   bool
+	sidebar bool
+}
+
+func (w *workspace) layout(active int) paneLayout {
+	return paneLayout{tabs: w.tabs, active: active, split: w.split, sidebar: w.sidebar}
 }
 
 type paneMotion struct {
@@ -34,11 +39,21 @@ type stagedPane struct {
 	openness float64
 }
 
+func (p stagedPane) content() paneBounds {
+	bounds := p.bounds
+	if p.framed {
+		return paneBounds{x: bounds.x + 1, y: bounds.y + 1, width: bounds.width - 2, height: bounds.height - 2}
+	}
+	return bounds
+}
+
 func (w *workspace) rememberLayout() {
 	if w.motionOff || w.before != nil {
 		return
 	}
-	w.before = &paneLayout{tabs: slices.Clone(w.tabs), active: w.active, split: w.split}
+	layout := w.layout(w.active)
+	layout.tabs = slices.Clone(layout.tabs)
+	w.before = &layout
 }
 
 func (v *workspaceView) startPaneMotion() {
@@ -67,17 +82,22 @@ func panesFor(area paneBounds, layout paneLayout) []stagedPane {
 	if len(layout.tabs) == 0 {
 		return nil
 	}
-	boxes, start := arrangePanes(area, len(layout.tabs), layout.active, layout.split)
-	panes := make([]stagedPane, len(boxes))
+	boxes, start := layout.boxes(area)
+	panes := make([]stagedPane, 0, len(boxes))
 	for i, b := range boxes {
-		panes[i] = stagedPane{chat: layout.tabs[start+i], bounds: b, framed: len(boxes) > 1}
+		if b.height <= 0 {
+			continue
+		}
+		panes = append(panes, stagedPane{
+			chat: layout.tabs[start+i], bounds: b, framed: len(boxes) > 1 && b.height >= 4,
+		})
 	}
 	return panes
 }
 
 func (v *workspaceView) paneFrames(area paneBounds, focus int) ([]stagedPane, int) {
 	w := v.workspace
-	final := panesFor(area, paneLayout{tabs: w.tabs, active: focus, split: w.split})
+	final := panesFor(area, w.layout(focus))
 	m := v.motion
 	if m == nil {
 		return final, len(final)

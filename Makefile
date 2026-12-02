@@ -13,13 +13,8 @@ GOTEST=$(GOCMD) test
 GOGET=$(GOCMD) get
 GOMOD=$(GOCMD) mod
 
-# Build flags
-# BUILD_TIME is optional; when empty the app shows the executable's mtime,
-# which is the build time anyway. Pass one explicitly when needed:
-#   make build BUILD_TIME=2026-10-27T17:20
-BUILD_TIME ?=
-VERSION_PKG=github.com/kira-peter/agent_deck/pkg/core
-LDFLAGS=-ldflags "-s -w $(if $(BUILD_TIME),-X $(VERSION_PKG).BuildTime=$(BUILD_TIME),)"
+# VERSION is embedded by Go for all build targets.
+LDFLAGS=-ldflags "-s -w"
 
 # OS-specific commands
 ifeq ($(OS),Windows_NT)

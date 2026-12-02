@@ -50,26 +50,24 @@ func inkColor(color visual.RGB) tcell.Color { return tcell.NewHexColor(int32(col
 
 func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 	v.stopFrame()
-	if left := time.Until(v.modelToastUntil); left > 0 {
-		delay := left
+	now := time.Now()
+	clockDelay := now.Truncate(time.Second).Add(time.Second).Sub(now)
+	var delay time.Duration
+	switch left := v.modelToastUntil.Sub(now); {
+	case left > 0:
+		delay = left
 		if !v.workspace.motionOff {
 			delay = min(delay, 30*time.Millisecond)
 		}
-		v.frameTimer = time.AfterFunc(delay, v.workspace.wake)
-		return
-	}
-	if v.workspace.motionOff {
-		return
-	}
-	var delay time.Duration
-	switch {
+	case v.workspace.motionOff:
+		// Only refresh the clock when animations are disabled.
 	case v.ctrlHintReady && len(v.workspace.tabs) > 1 && v.menu.kind == menuNone && !v.closingAll:
 		delay = 40 * time.Millisecond
 	case v.motion != nil:
 		delay = 16 * time.Millisecond
 	case v.closingAll:
 		delay = 30 * time.Millisecond
-	case v.menu.wrap.Active(time.Now()):
+	case v.menu.wrap.Active(now):
 		delay = 16 * time.Millisecond
 	case v.fanClosing() || v.menu.kind != menuNone:
 		delay = 30 * time.Millisecond
@@ -82,9 +80,10 @@ func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 	case !v.workspace.overview && elapsed < focusSweep.Duration:
 		delay = 40 * time.Millisecond
 	}
-	if delay > 0 {
-		v.frameTimer = time.AfterFunc(delay, v.workspace.wake)
+	if delay <= 0 || clockDelay < delay {
+		delay = clockDelay
 	}
+	v.frameTimer = time.AfterFunc(delay, v.workspace.wake)
 }
 
 func (v *workspaceView) drawPaneFrame(bounds paneBounds, focused, flashing bool, elapsed time.Duration) {
@@ -106,22 +105,18 @@ func (v *workspaceView) drawPaneFrame(bounds paneBounds, focused, flashing bool,
 		return baseStyle.Foreground(inkColor(visual.Mix(0x468d68, light, strength))).Bold(true)
 	}
 	set := func(x, y, i int, r rune) { v.screen.SetContent(bounds.x+x, bounds.y+y, r, nil, style(i)) }
-	topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical := '┌', '┐', '└', '┘', '─', '│'
-	if focused {
-		topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical = '╭', '╮', '╰', '╯', '─', '│'
-	}
 	for x := 1; x < w-1; x++ {
-		set(x, 0, x, horizontal)
-		set(x, h-1, 2*(w-1)+h-1-x, horizontal)
+		set(x, 0, x, '─')
+		set(x, h-1, 2*(w-1)+h-1-x, '─')
 	}
 	for y := 1; y < h-1; y++ {
-		set(w-1, y, w-1+y, vertical)
-		set(0, y, length-y, vertical)
+		set(w-1, y, w-1+y, '│')
+		set(0, y, length-y, '│')
 	}
-	set(0, 0, 0, topLeft)
-	set(w-1, 0, w-1, topRight)
-	set(w-1, h-1, w+h-2, bottomRight)
-	set(0, h-1, 2*w+h-3, bottomLeft)
+	set(0, 0, 0, '╭')
+	set(w-1, 0, w-1, '╮')
+	set(w-1, h-1, w+h-2, '╯')
+	set(0, h-1, 2*w+h-3, '╰')
 }
 
 func (v *workspaceView) stopFrame() {
@@ -138,9 +133,9 @@ func (v *workspaceView) elapsed() time.Duration {
 	return time.Since(v.focusSince)
 }
 
-func (v *workspaceView) renderEmpty(width, height int, elapsed time.Duration) {
+func (v *workspaceView) renderEmpty(width, height int, elapsed time.Duration, now time.Time) {
 	screen := v.screen
-	textwidth.Draw(screen, 2, 0, local("Agent Workspace", "Agent 工作区"), focusStyle)
+	v.renderWorkspaceHeader(width, local("Agent Workspace", "Agent 工作区"), "", "")
 	w := min(54, width-6)
 	x, y := (width-w)/2, (height-5)/2
 	visual.Starfield(width-4, height-5, min(80, width*height/35), 37, elapsed, func(point visual.Speck) {
@@ -166,7 +161,7 @@ func (v *workspaceView) renderEmpty(width, height int, elapsed time.Duration) {
 	if v.message != "" {
 		footer = v.message
 	}
-	textwidth.Draw(screen, 2, height-1, textwidth.Truncate(footer, width-4), chartDim)
+	v.renderWorkspaceFooter(width, height-1, footer, now)
 }
 
 func paintRow(screen tcell.Screen, x, y, width int, style tcell.Style) {

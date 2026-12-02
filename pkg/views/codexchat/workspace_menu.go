@@ -55,6 +55,7 @@ const (
 	rootRestart
 	rootClose
 	rootMode
+	rootTokenChart
 	rootAutoApprove
 	rootCloseAll
 )
@@ -412,6 +413,9 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				selected := slices.Index(c.availableModes(), c.nextMode())
 				c.mu.Unlock()
 				v.pushMenu(menuMode, max(0, selected))
+			case rootTokenChart:
+				v.closeMenu()
+				v.toggleTokenChart()
 			case rootCloseAll:
 				w.beforeCloseAll = w.snapshot()
 				v.closeMenu()

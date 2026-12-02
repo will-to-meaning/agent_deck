@@ -61,11 +61,27 @@ func isArrow(key tcell.Key) bool {
 
 func (v *workspaceView) moveDirectional(key tcell.Key) {
 	w := v.workspace
+	if w.sidebar {
+		w.active = sidebarTarget(w.active, len(w.tabs), key)
+		v.focusSince = time.Now()
+		return
+	}
 	width, height := v.screen.Size()
 	panes, start := arrangePanes(paneBounds{width: width, height: height - workspaceTop - 1}, len(w.tabs), w.active, w.split)
 	target := directionTarget(panes, start, w.active, len(w.tabs), key)
 	w.active, w.overview = target, false
 	v.focusSince = time.Now()
+}
+
+func sidebarTarget(active, count int, key tcell.Key) int {
+	switch key {
+	case tcell.KeyUp, tcell.KeyLeft:
+		return (active + count - 1) % count
+	case tcell.KeyDown, tcell.KeyRight:
+		return (active + 1) % count
+	default:
+		return active
+	}
 }
 
 func directionTarget(panes []paneBounds, start, active, count int, key tcell.Key) int {
@@ -105,9 +121,12 @@ func directionTarget(panes []paneBounds, start, active, count int, key tcell.Key
 
 func (v *workspaceView) drawCtrlHint(area paneBounds) {
 	w := v.workspace
-	panes, start := arrangePanes(area, len(w.tabs), w.active, w.split)
+	panes, start := w.layout(w.active).boxes(area)
 	b := panes[w.active-start]
 	label := local("Arrow keys select a window", "用方向键选择窗口")
+	if w.sidebar {
+		label = local("Arrow keys switch main pane", "用方向键切换主窗格")
+	}
 	if b.width < 30 {
 		label = local("Arrows to switch", "方向键切换")
 	}
@@ -158,7 +177,12 @@ func (v *workspaceView) drawCtrlHint(area paneBounds) {
 		{tcell.KeyUp, 0, -1, "⌃"}, {tcell.KeyDown, 0, 1, "⌄"},
 		{tcell.KeyLeft, -stride, 0, "‹"}, {tcell.KeyRight, stride, 0, "›"},
 	} {
-		available := directionTarget(panes, start, w.active, len(w.tabs), arm.key) != w.active
+		var available bool
+		if w.sidebar {
+			available = sidebarTarget(w.active, len(w.tabs), arm.key) != w.active
+		} else {
+			available = directionTarget(panes, start, w.active, len(w.tabs), arm.key) != w.active
+		}
 		for step := 1; step <= 3; step++ {
 			color := ink.Muted
 			if available {

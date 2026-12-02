@@ -31,6 +31,8 @@ type ProjectsView struct {
 	screen       tcell.Screen
 	projects     []core.Project
 	src          core.Source
+	browseAgents []core.SourceKind
+	newSession   bool
 	width        int
 	height       int
 	selectedIdx  int
@@ -47,7 +49,22 @@ type ProjectsView struct {
 
 // NewProjectsView creates a new projects view
 func NewProjectsView() views.View {
-	return newProjectsView(core.CurrentSource())
+	kinds := core.AvailableSourceKinds()
+	source := core.CurrentSource()
+	if len(kinds) > 0 {
+		source = core.ConfiguredSource(kinds[0])
+	}
+	view := newProjectsView(source)
+	view.browseAgents = kinds
+	return view
+}
+
+// NewSessionProjectsView lets the user pick a recent or custom directory
+// while keeping the launch agent fixed.
+func NewSessionProjectsView(source core.Source) views.View {
+	view := newProjectsView(source)
+	view.newSession = true
+	return view
 }
 
 // NewAgentProjectsView opens projects with the workspace's agent and home.
@@ -79,17 +96,49 @@ func (v *ProjectsView) Init(screen tcell.Screen) error {
 	v.screen = screen
 	v.width, v.height = screen.Size()
 
-	// Load projects
-	projects, err := v.src.GetProjects()
+	projects, err := v.loadProjects()
 	if err != nil {
 		return err
 	}
 	sortProjects(projects)
 
 	v.projects = projects
-	v.refreshUsage()
+	if !v.newSession {
+		v.refreshUsage()
+	}
 
 	return nil
+}
+
+func (v *ProjectsView) loadProjects() ([]core.Project, error) {
+	projects, err := v.src.GetProjects()
+	if !v.newSession {
+		return projects, err
+	}
+
+	// Recent directories are available even if they were last used by a
+	// different agent. The selected agent only determines how to launch.
+	byPath := make(map[string]core.Project)
+	add := func(records []core.Project) {
+		for _, project := range records {
+			key := core.ProjectKey(project.Path)
+			if prior, ok := byPath[key]; key != "" && (!ok || project.LastActivity.After(prior.LastActivity)) {
+				byPath[key] = project
+			}
+		}
+	}
+	add(projects)
+	for _, kind := range core.AvailableSourceKinds() {
+		if kind != v.src.Kind() {
+			records, _ := core.ConfiguredSource(kind).GetProjects()
+			add(records)
+		}
+	}
+	projects = make([]core.Project, 0, len(byPath))
+	for _, project := range byPath {
+		projects = append(projects, project)
+	}
+	return projects, nil
 }
 
 // sortProjects orders projects by last activity (most recent first); projects
@@ -97,17 +146,10 @@ func (v *ProjectsView) Init(screen tcell.Screen) error {
 func sortProjects(projects []core.Project) {
 	sort.Slice(projects, func(i, j int) bool {
 		// If both have valid activity times, compare them
-		if !projects[i].LastActivity.IsZero() && !projects[j].LastActivity.IsZero() {
+		if !projects[i].LastActivity.Equal(projects[j].LastActivity) {
 			return projects[i].LastActivity.After(projects[j].LastActivity)
 		}
-		// If only one has valid activity, it comes first
-		if !projects[i].LastActivity.IsZero() {
-			return true
-		}
-		if !projects[j].LastActivity.IsZero() {
-			return false
-		}
-		// Both have no activity, sort by path alphabetically
+		// Break ties by path.
 		return projects[i].Path < projects[j].Path
 	})
 }
@@ -152,7 +194,11 @@ func (v *ProjectsView) st(style tcell.Style) tcell.Style {
 }
 
 func (v *ProjectsView) renderTitle() {
-	title := fmt.Sprintf("%s (%d)", i18n.ViewProjects.Get(), len(v.projects))
+	page := i18n.ViewProjects.Get()
+	if v.newSession {
+		page = (i18n.Text{En: "New Session · Select Project", Zh: "新建会话 · 选择项目"}).Get()
+	}
+	title := fmt.Sprintf("%s · %s (%d)", page, v.src.Kind().Label(), len(v.projects))
 	y := 1
 	v.drawCenteredText(y, title, v.st(tcell.StyleDefault.
 		Foreground(tcell.ColorLightGreen).Bold(true)))
@@ -162,6 +208,12 @@ func (v *ProjectsView) renderTitle() {
 func (v *ProjectsView) renderTableHeader() {
 	y := 4
 	startX := 4
+	if v.newSession {
+		v.drawText(startX, y, (i18n.Text{En: "Recent project directories", Zh: "最近使用的项目目录"}).Get(),
+			v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan).Bold(true)))
+		v.drawHorizontalLine(y + 1)
+		return
+	}
 
 	headers := []struct {
 		text  string
@@ -208,7 +260,11 @@ func (v *ProjectsView) renderProjectList() {
 			Background(tcell.ColorDarkGreen).
 			Foreground(tcell.ColorWhite)
 	}
-	v.drawText(startX, startY, i18n.NewProjectOption.Get(), v.st(newProjectStyle))
+	newProject := i18n.NewProjectOption.Get()
+	if v.newSession {
+		newProject = (i18n.Text{En: "+ Browse for a directory", Zh: "+ 浏览其他目录"}).Get()
+	}
+	v.drawText(startX, startY, newProject, v.st(newProjectStyle))
 
 	// 分隔线
 	v.drawHorizontalLine(startY + 1)
@@ -266,6 +322,10 @@ func (v *ProjectsView) renderProjectList() {
 		if len(path) > 48 {
 			path = "..." + path[len(path)-45:]
 		}
+		if v.newSession {
+			v.drawText(startX, y, project.Path, style)
+			continue
+		}
 		v.drawText(startX, y, fmt.Sprintf("%-48s", path), style)
 
 		// Sessions count
@@ -283,7 +343,7 @@ func (v *ProjectsView) renderProjectList() {
 const usagePanelMinHeight = 28
 
 func (v *ProjectsView) usagePanelVisible() bool {
-	return v.height >= usagePanelMinHeight
+	return !v.newSession && v.height >= usagePanelMinHeight
 }
 
 func (v *ProjectsView) renderUsagePanel() {
@@ -358,6 +418,11 @@ func (v *ProjectsView) renderHints() {
 		En: "Enter Chat · F2 CLI · F4 Workspace · ↑↓/jk Move · d Delete · R Refresh · Esc Back",
 		Zh: "Enter 对话 · F2 原版 CLI · F4 工作区 · ↑↓/jk 移动 · d 删除 · R 刷新 · Esc 返回",
 	}).Get()
+	if v.newSession {
+		hints = (i18n.Text{En: "↑↓ Select · Enter New session · F2 Original CLI · Esc Back", Zh: "↑↓ 选择 · Enter 新建会话 · F2 原版 CLI · Esc 返回"}).Get()
+	} else if len(v.browseAgents) > 1 {
+		hints = (i18n.Text{En: "Tab Agent · Enter Chat · F2 CLI · F4 Workspace · d Delete · R Refresh · Esc Back", Zh: "Tab 切换 Agent · Enter 对话 · F2 原版 CLI · F4 工作区 · d 删除 · R 刷新 · Esc 返回"}).Get()
+	}
 	v.drawCenteredText(y, hints, v.st(tcell.StyleDefault.Foreground(tcell.ColorGray)))
 }
 
@@ -367,6 +432,25 @@ func (v *ProjectsView) HandleEvent(event tcell.Event) error {
 		switch ev.Key() {
 		case tcell.KeyEscape:
 			return fmt.Errorf("back")
+		case tcell.KeyTab:
+			if len(v.browseAgents) > 1 {
+				for _, kind := range v.browseAgents {
+					if kind == v.src.Kind() {
+						continue
+					}
+					source := core.ConfiguredSource(kind)
+					records, err := source.GetProjects()
+					if err != nil {
+						v.showResultBox(err.Error(), tcell.ColorRed, 0)
+						break
+					}
+					sortProjects(records)
+					v.src, v.projects = source, records
+					v.selectedIdx, v.scrollOffset = -1, 0
+					v.refreshUsage()
+					break
+				}
+			}
 		case tcell.KeyEnter:
 			return v.openSelection(false)
 		case tcell.KeyF2:
@@ -389,20 +473,16 @@ func (v *ProjectsView) HandleEvent(event tcell.Event) error {
 			case 'j': // Vim-style down
 				v.moveNext()
 			case 'd': // Delete project (with confirmation)
-				if v.selectedIdx >= 0 && v.selectedIdx < len(v.projects) {
+				if !v.newSession && v.selectedIdx >= 0 && v.selectedIdx < len(v.projects) {
 					v.deleteProject(v.projects[v.selectedIdx])
 				}
 			case 'D': // Shift+D: delete immediately, no confirmation
-				if v.selectedIdx >= 0 && v.selectedIdx < len(v.projects) {
+				if !v.newSession && v.selectedIdx >= 0 && v.selectedIdx < len(v.projects) {
 					v.quickDeleteProject(v.projects[v.selectedIdx])
 				}
 			case 'r', 'R': // Refresh
-				projects, err := v.src.GetProjects()
-				if err == nil {
-					sortProjects(projects)
-					v.projects = projects
-					v.refreshUsage()
-				}
+				v.src = core.SourceAt(v.src.Kind(), v.src.Dir())
+				v.reloadProjects()
 			}
 		}
 	case *tcell.EventResize:
@@ -437,6 +517,9 @@ func (v *ProjectsView) openSelection(originalCLI bool) error {
 		return nil
 	}
 	project := v.projects[v.selectedIdx]
+	if v.newSession {
+		return v.openAgent(project.Path, nil, originalCLI)
+	}
 	sessions := v.loadProjectSessions(project)
 	if len(sessions) == 0 {
 		return v.openAgent(project.Path, nil, originalCLI)
@@ -454,11 +537,12 @@ func (v *ProjectsView) openSelection(originalCLI bool) error {
 
 func (v *ProjectsView) openAgent(projectPath string, session *core.Session, originalCLI bool) error {
 	// Check if the directory exists
-	if _, err := os.Stat(projectPath); os.IsNotExist(err) {
+	if info, err := os.Stat(projectPath); err != nil || !info.IsDir() {
 		v.showResultBox(fmt.Sprintf(i18n.MsgProjectDirMissing.Get(), projectPath), tcell.ColorRed, 0)
 		return nil
 	}
 	if !originalCLI {
+		v.rememberLaunchAgent()
 		if err := codexchat.Open(v.screen, projectPath, v.src, session); err != nil {
 			return err
 		}
@@ -504,11 +588,18 @@ func (v *ProjectsView) openAgent(projectPath string, session *core.Session, orig
 		return nil
 	}
 
+	v.rememberLaunchAgent()
 	if codexchat.HasSessions() {
 		return nil
 	}
 	// Preserve the original launcher behavior when no sessions are open.
 	return fmt.Errorf("quit")
+}
+
+func (v *ProjectsView) rememberLaunchAgent() {
+	if v.newSession && core.GetConfig().GetSource() != v.src.Kind() {
+		_ = core.GetConfig().SetSource(v.src.Kind())
+	}
 }
 
 // resolveLauncher turns a command name into something Start-Process can run
@@ -595,51 +686,36 @@ func (v *ProjectsView) removeProject(project core.Project) {
 
 // reloadProjects re-reads the project list and keeps the selection in range.
 func (v *ProjectsView) reloadProjects() {
-	projects, err := v.src.GetProjects()
+	projects, err := v.loadProjects()
 	if err != nil {
 		return
 	}
 	sortProjects(projects)
 	v.projects = projects
-	v.refreshUsage()
+	if !v.newSession {
+		v.refreshUsage()
+	}
 
 	if v.selectedIdx >= len(v.projects) {
 		v.selectedIdx = len(v.projects) - 1 // -1 selects the "new project" row
 	}
 }
 
-// openNewProject 启动目录选择器以打开新项目
+// openNewProject lets the user pick an arbitrary directory.
 func (v *ProjectsView) openNewProject(originalCLI bool) error {
-	// 创建目录选择器
-	picker := dirpicker.NewDirPickerView()
-	if err := picker.Init(v.screen); err != nil {
-		// 初始化失败（如终端太窄），显示错误并返回
-		v.screen.Clear()
-		v.drawCenteredText(v.height/2, fmt.Sprintf("无法启动目录选择器: %v", err),
-			tcell.StyleDefault.Foreground(tcell.ColorRed))
-		v.drawCenteredText(v.height/2+2, "按任意键继续...",
-			tcell.StyleDefault.Foreground(tcell.ColorGray))
-		v.screen.Show()
-		v.screen.PollEvent()
+	path, err := dirpicker.PickDirectory(v.screen)
+	v.width, v.height = v.screen.Size()
+	if err != nil {
+		if err.Error() == "quit" {
+			return err
+		}
+		v.showResultBox(err.Error(), tcell.ColorRed, 0)
 		return nil
 	}
-
-	// 模态运行选择器
-	for {
-		picker.Render()
-		ev := v.screen.PollEvent()
-		err := picker.HandleEvent(ev)
-
-		if err != nil {
-			if err.Error() == "confirmed" {
-				// 用户确认了选择
-				selectedPath := picker.GetSelectedPath()
-				return v.openAgent(selectedPath, nil, originalCLI)
-			}
-			// 取消或返回 - 返回项目列表
-			return nil
-		}
+	if path == "" {
+		return nil
 	}
+	return v.openAgent(path, nil, originalCLI)
 }
 
 // Helper drawing functions

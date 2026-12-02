@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/mattn/go-runewidth"
 	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/i18n"
+	"github.com/mattn/go-runewidth"
 )
 
 // cw measures display width the way terminals draw it: CJK is two cells, but
@@ -57,12 +57,12 @@ func (v *SessionsView) confirmDeleteSession(session core.Session) bool {
 
 // confirmArchiveSession shows the archive popup, naming the folder the
 // session will be moved to.
-func (v *SessionsView) confirmArchiveSession(session core.Session) bool {
+func (v *SessionsView) confirmArchiveSession(session historySession) bool {
 	a := archiveAction
 	a.extra = func(s core.Session) (string, string) {
-		return i18n.ArchiveDlgTarget.Get(), v.src.ArchiveDir(s)
+		return i18n.ArchiveDlgTarget.Get(), session.source.ArchiveDir(s)
 	}
-	return v.confirmAction(a, session)
+	return v.confirmAction(a, session.Session)
 }
 
 func (v *SessionsView) confirmAction(a sessionAction, session core.Session) bool {

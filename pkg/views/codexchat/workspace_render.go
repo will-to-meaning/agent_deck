@@ -64,6 +64,7 @@ func (v *workspaceView) Render() error {
 	v.visualizations = v.visualizations[:0]
 	defer v.updateVisualizationMouse()
 	width, height := screen.Size()
+	now := time.Now()
 	screen.Fill(' ', baseStyle)
 	screen.HideCursor()
 	defer screen.Show()
@@ -82,7 +83,7 @@ func (v *workspaceView) Render() error {
 	v.startPaneMotion()
 	defer v.scheduleFrame(elapsed)
 	if len(w.tabs) == 0 && v.motion == nil {
-		v.renderEmpty(width, height, elapsed)
+		v.renderEmpty(width, height, elapsed, now)
 		return nil
 	}
 	area := paneBounds{width: width, height: height - workspaceTop - 1, y: workspaceTop}
@@ -93,7 +94,9 @@ func (v *workspaceView) Render() error {
 	}
 	panes, paneCount := v.paneFrames(area, focus)
 	mode := local("Single", "单窗")
-	if w.split {
+	if w.sidebar {
+		mode = local("Main pane", "主窗格")
+	} else if w.split {
 		mode = local("Split", "分屏")
 	}
 	var waiting, running int
@@ -111,32 +114,28 @@ func (v *workspaceView) Render() error {
 	}
 	header := fmt.Sprintf(local("Agent Workspace · %s %d/%d", "Agent 工作区 · %s %d/%d"), mode, paneCount, len(w.tabs))
 	counts := fmt.Sprintf(local("%d running  ·  %d waiting", "%d 运行中  ·  %d 等待选择"), running, waiting)
-	chrome := focusStyle.Background(inkColor(ink.Surface))
-	paintRow(screen, 0, 0, width, chrome)
-	countsX := (width - textwidth.StringWidth(counts)) / 2
-	if countsX >= 10 {
-		textwidth.Draw(screen, 2, 0, textwidth.Truncate(header, countsX-4), chrome)
-	}
-	textwidth.DrawCentered(screen, width, 0, counts, chrome.Bold(true))
+	shortCounts := fmt.Sprintf(local("%d run · %d wait", "%d 运行 · %d 等待"), running, waiting)
+	v.renderWorkspaceHeader(width, header, counts, shortCounts)
 	selecting := !w.overview || preview >= 0
 	tabFocus := -1
 	if selecting {
 		tabFocus = focus
 	}
-	now := time.Now()
 	if len(w.tabs) > 0 {
 		v.renderTabs(width, statuses, now, tabFocus)
+	}
+	if v.tokenDetails && len(w.tabs) > 0 {
+		v.renderTokenDetails(area, w.tabs[w.active])
+		v.renderWorkspaceFooter(width, height-1, local("F3 / Esc Close Token details", "F3 / Esc 关闭 Token 详情"), now)
+		return nil
 	}
 	for i, entry := range panes {
 		bounds := entry.bounds
 		c := entry.chat
 		focused := selecting && focus < len(w.tabs) && c == w.tabs[focus]
 		flashing := preview >= 0 && c == w.tabs[preview] && !w.motionOff && visual.Blink(time.Since(v.menu.flashAt))
-		content := bounds
+		content := entry.content()
 		framed := entry.framed
-		if framed {
-			content = paneBounds{x: bounds.x + 1, y: bounds.y + 1, width: bounds.width - 2, height: bounds.height - 2}
-		}
 		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing}
 		if !entry.reveal {
 			pane.addVisualization = func(link visualizationHit) { v.visualizations = append(v.visualizations, link) }
@@ -157,7 +156,11 @@ func (v *workspaceView) Render() error {
 			v.statusAnimating = v.statusAnimating || c.statusAnimationActive(now)
 		}
 		c.screen = pane
-		c.render()
+		if w.sidebar && (content.width < minPaneWidth || content.height < minPaneHeight) {
+			c.renderSidebarPreview(content.width, content.height)
+		} else {
+			c.render()
+		}
 		c.screen = nil
 		c.mu.Unlock()
 		if entry.reveal {
@@ -187,7 +190,9 @@ func (v *workspaceView) Render() error {
 	}
 	footer := local("F1 Options · Ctrl+Arrows Switch · F6 Split · F7 Close · F8 Overview · Esc Back · Alt+M Motion", "F1 选项 · Ctrl+方向键 切换 · F6 分屏 · F7 关闭 · F8 总览 · Esc 返回 · Alt+M 动效")
 	if w.overview {
-		footer = local("Overview · F8 Exit overview · Ctrl+Arrows Focus · F1 Options · Esc Back", "总览 · F8 退出总览 · Ctrl+方向键 选择窗口 · F1 选项 · Esc 返回")
+		footer = local("Overview · F8 Main pane · Ctrl+Arrows Focus · F1 Options · Esc Back", "总览 · F8 主窗格 · Ctrl+方向键 选择窗口 · F1 选项 · Esc 返回")
+	} else if w.sidebar {
+		footer = local("Ctrl+Arrows Switch main pane · F8 Split · F1 Options · Esc Back", "Ctrl+方向键 切换主窗格 · F8 分屏 · F1 选项 · Esc 返回")
 	}
 	if waiting > 0 {
 		footer = local("Tab Focus a waiting form · ", "Tab 跳到待填写的表单 · ") + footer
@@ -198,9 +203,86 @@ func (v *workspaceView) Render() error {
 	if v.closingAll {
 		footer = local("Closing windows…", "正在逐个关闭窗口…")
 	}
-	paintRow(screen, 0, height-1, width, chrome)
-	textwidth.Draw(screen, 2, height-1, textwidth.Truncate(footer, width-4), chrome)
+	v.renderWorkspaceFooter(width, height-1, footer, now)
 	return nil
+}
+
+// canExpandPaneTokenChart is called with the active session locked.
+func (v *workspaceView) canExpandPaneTokenChart(c *chat) bool {
+	if v.screen == nil {
+		return false
+	}
+	w, h := v.screen.Size()
+	ws := v.workspace
+	boxes, start := ws.layout(ws.active).boxes(paneBounds{width: w, height: h - workspaceTop - 1})
+	bounds := boxes[ws.active-start]
+	if len(boxes) > 1 {
+		bounds.width -= 2
+		bounds.height -= 2
+	}
+	return c.canExpandTokenChart(bounds.width, bounds.height)
+}
+
+func (c *chat) renderSidebarPreview(width, height int) {
+	status := c.status()
+	label := filepath.Base(c.project)
+	c.draw(0, 0, 1, string(status.mark), baseStyle.Foreground(status.color).Bold(true))
+	c.draw(2, 0, width-2, label, focusStyle)
+	if height > 1 {
+		c.draw(2, 1, width-2, status.text, baseStyle.Foreground(status.color))
+	}
+	for i := len(c.items) - 1; height > 2 && i >= 0; i-- {
+		entry := c.items[i]
+		if entry.Type == "agentMessage" && entry.Text != "" {
+			c.draw(2, 2, width-2, cleanLine(entry.Text), baseStyle)
+			break
+		}
+	}
+}
+
+func (v *workspaceView) renderTokenDetails(area paneBounds, c *chat) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pane := &paneScreen{Screen: v.screen, paneBounds: area}
+	c.screen = pane
+	defer func() { c.screen = nil }()
+	title := local("Token details · ", "Token 详情 · ") + filepath.Base(c.project)
+	c.draw(2, 1, area.width-4, title, focusStyle)
+	c.drawTokenChart(3, min(12, area.height-8), area.width, true)
+	if !c.hasTokenUsage() {
+		c.draw(2, 5, area.width-4, local("Usage appears after the agent reports it.", "Agent 上报用量后会显示图表。"), chartDim)
+	}
+}
+
+func (v *workspaceView) renderWorkspaceHeader(width int, title, counts, shortCounts string) {
+	chrome := focusStyle.Background(inkColor(ink.Surface))
+	paintRow(v.screen, 0, 0, width, chrome)
+	end := width - 2
+	versionX := end - textwidth.StringWidth(v.versionLabel)
+	textwidth.Draw(v.screen, versionX, 0, v.versionLabel, chrome.Foreground(inkColor(ink.Muted)))
+	if counts == "" {
+		textwidth.Draw(v.screen, 2, 0, textwidth.Truncate(title, versionX-4), chrome)
+		return
+	}
+	countsWidth := textwidth.StringWidth(counts)
+	countsX := (width - countsWidth) / 2
+	if countsX+countsWidth > versionX-2 {
+		textwidth.Draw(v.screen, 2, 0, textwidth.Truncate(shortCounts, versionX-4), chrome.Bold(true))
+		return
+	}
+	if countsX >= 10 {
+		textwidth.Draw(v.screen, 2, 0, textwidth.Truncate(title, countsX-4), chrome)
+	}
+	textwidth.Draw(v.screen, countsX, 0, counts, chrome.Bold(true))
+}
+
+func (v *workspaceView) renderWorkspaceFooter(width, y int, footer string, now time.Time) {
+	chrome := focusStyle.Background(inkColor(ink.Surface))
+	paintRow(v.screen, 0, y, width, chrome)
+	clock := now.Format("15:04:05")
+	clockX := width - 2 - len(clock)
+	textwidth.Draw(v.screen, 2, y, textwidth.Truncate(footer, clockX-4), chrome)
+	textwidth.Draw(v.screen, clockX, y, clock, chrome.Foreground(inkColor(ink.Muted)))
 }
 
 func (v *workspaceView) renderTabs(width int, statuses []sessionStatus, now time.Time, focus int) {
@@ -214,7 +296,7 @@ func (v *workspaceView) renderTabs(width int, statuses []sessionStatus, now time
 	start := min(max(anchor-visible/2, 0), len(statuses)-visible)
 	for slot := range visible {
 		i := start + slot
-		x, end := slot*width/visible, (slot+1)*width/visible
+		x, end := columnRange(width, slot, visible)
 		tabWidth := end - x
 		status := statuses[i]
 		selected := i == focus
@@ -269,11 +351,37 @@ func (v *workspaceView) renderTabs(width int, statuses []sessionStatus, now time
 
 type paneBounds struct{ x, y, width, height int }
 
+func (l paneLayout) boxes(area paneBounds) ([]paneBounds, int) {
+	count := len(l.tabs)
+	if !l.sidebar || count < 2 {
+		return arrangePanes(area, count, l.active, l.split)
+	}
+	leftWidth := area.width / 4
+	mainWidth := area.width - leftWidth
+	if mainWidth < minPaneWidth+2 || area.height <= 0 {
+		return []paneBounds{area}, l.active
+	}
+	boxes := make([]paneBounds, count)
+	boxes[l.active] = paneBounds{x: area.x + leftWidth, y: area.y, width: mainWidth, height: area.height}
+	visible := min(count-1, area.height)
+	first := min(max(l.active-visible/2, 0), count-1-visible)
+	for row := range visible {
+		index := first + row
+		if index >= l.active {
+			index++
+		}
+		top := row * area.height / visible
+		bottom := (row + 1) * area.height / visible
+		boxes[index] = paneBounds{x: area.x, y: area.y + top, width: leftWidth, height: bottom - top}
+	}
+	return boxes, 0
+}
+
 func arrangePanes(area paneBounds, count, active int, split bool) ([]paneBounds, int) {
 	if count <= 1 || !split {
 		return []paneBounds{area}, active
 	}
-	maxCols := max(1, (area.width+1)/(minPaneWidth+3))
+	maxCols := max(1, area.width/(minPaneWidth+2))
 	maxRows := max(1, (area.height+1)/(minPaneHeight+3))
 	cols := min(maxCols, max(2, (count+maxRows-1)/maxRows))
 	capacity := cols * maxRows
@@ -285,11 +393,15 @@ func arrangePanes(area paneBounds, count, active int, split bool) ([]paneBounds,
 	for i := range panes {
 		row, col := i/cols, i%cols
 		columnsInRow := min(cols, visible-row*cols)
-		left, right := col*(area.width+1)/columnsInRow, (col+1)*(area.width+1)/columnsInRow-1
+		left, right := columnRange(area.width, col, columnsInRow)
 		top, bottom := row*(area.height+1)/rows, (row+1)*(area.height+1)/rows-1
 		panes[i] = paneBounds{x: area.x + left, y: area.y + top, width: right - left, height: bottom - top}
 	}
 	return panes, start
+}
+
+func columnRange(width, column, count int) (start, end int) {
+	return column * width / count, (column + 1) * width / count
 }
 
 // paneScreen clips local drawing to a rectangle and gives cursor control to

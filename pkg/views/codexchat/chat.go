@@ -454,8 +454,6 @@ func (c *chat) handleKey(event *tcell.EventKey) {
 		return
 	}
 	switch event.Key() {
-	case tcell.KeyF3:
-		c.chartCollapsed = !c.chartCollapsed
 	case tcell.KeyPgUp:
 		c.scroll += 5
 	case tcell.KeyPgDn:

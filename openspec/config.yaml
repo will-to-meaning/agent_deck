@@ -1,0 +1,9 @@
+schema: spec-driven
+
+rules:
+  proposal:
+    - Add a "## Version" section with the bump level, rationale, and target version.
+    - Use a major bump for a new capability directory under openspec/specs/ or for replacing a foundational component such as the storage engine, protocol, or data format. Use a minor bump for changed requirements in existing capabilities and a patch bump for fixes or optimizations without spec changes.
+  tasks:
+    - Include one task to update the shared root VERSION file exactly once, using the level in the proposal.
+    - Include one task to add the corresponding release entry to CHANGELOG.md. Commit both files with the implementation.

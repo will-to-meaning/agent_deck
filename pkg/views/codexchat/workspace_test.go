@@ -259,7 +259,7 @@ func TestOverviewShowsEveryPaneAtFullStrength(t *testing.T) {
 		}
 		return
 	}
-	if l, r, lf, rf := read(); l != '╰' || r != '└' || lf == rf {
+	if l, r, lf, rf := read(); l != '╰' || r != '╰' || lf == rf {
 		t.Fatal("focus should frame one pane and dim the other")
 	}
 	for x, want := range map[int]rune{0: '╭', 59: '╮', 60: '╭', 119: '╮'} {
@@ -269,6 +269,11 @@ func TestOverviewShowsEveryPaneAtFullStrength(t *testing.T) {
 			t.Fatalf("expected an equally sized blue Ready frame at column %d", x)
 		}
 	}
+	for x, want := range map[int]rune{59: '╮', 60: '╭'} {
+		if r, _, _, _ := screen.GetContent(x, workspaceTop); r != want {
+			t.Fatalf("pane borders should align with the adjacent tab borders at column %d, got %q", x, r)
+		}
+	}
 	for _, y := range []int{workspaceTop + 1, workspaceTop + 3} {
 		if r, _, _, _ := screen.GetContent(70, y); r != ' ' {
 			t.Fatalf("unselected title should have no horizontal border, got %q", r)
@@ -276,17 +281,74 @@ func TestOverviewShowsEveryPaneAtFullStrength(t *testing.T) {
 	}
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF8, 0, 0))
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyRune, 'x', 0))
-	if l, r, lf, rf := read(); !w.overview || l != '└' || r != '└' || lf != rf || len(a.draft) != 0 {
+	if l, r, lf, rf := read(); !w.overview || l != '╰' || r != '╰' || lf != rf || len(a.draft) != 0 {
 		t.Fatal("overview should show both panes at full intensity without routing input")
 	}
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF8, 0, 0))
-	if l, r, _, _ := read(); w.overview || !w.split || w.active != 0 || l != '╰' || r != '└' {
-		t.Fatal("pressing F8 again should focus the original pane and keep the split")
+	if !w.sidebar || w.overview || w.active != 0 {
+		t.Fatal("the second F8 should open the main pane layout with the original session")
 	}
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF8, 0, 0))
 	_ = v.HandleEvent(tcell.NewEventKey(tcell.KeyF5, 0, 0))
-	if l, r, lf, rf := read(); w.overview || l != '└' || r != '╰' || lf == rf {
+	if l, r, lf, rf := read(); w.overview || w.sidebar || l != '╰' || r != '╰' || lf == rf {
 		t.Fatal("switching should focus the next pane")
+	}
+}
+
+func TestMainPaneLayoutStacksOtherSessionsAndCyclesFocus(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	const width, height = 120, 35
+	screen.SetSize(width, height)
+	w := &workspace{
+		tabs: []*chat{
+			{project: "one", ready: true},
+			{project: "two", ready: true},
+			{project: "three", ready: true},
+			{project: "four", ready: true},
+			{project: "five", ready: true},
+		},
+		split: true, sidebar: true, motionOff: true,
+	}
+	v := &workspaceView{workspace: w, screen: screen}
+	defer v.stopFrame()
+	area := paneBounds{y: workspaceTop, width: width, height: height - workspaceTop - 1}
+	boxes, start := w.layout(w.active).boxes(area)
+	if start != 0 || boxes[0] != (paneBounds{x: 30, y: workspaceTop, width: 90, height: area.height}) {
+		t.Fatalf("unexpected main pane bounds: %v", boxes[0])
+	}
+	y := workspaceTop
+	for _, b := range boxes[1:] {
+		if b.x != 0 || b.width != 30 || b.height != area.height/4 && b.height != (area.height+3)/4 || b.y != y {
+			t.Fatalf("side windows should evenly divide the left column, got %v", boxes[1:])
+		}
+		y += b.height
+	}
+	if y != workspaceTop+area.height {
+		t.Fatal("the sidebar should fill the workspace height")
+	}
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _, _ := screen.GetContent(3, boxes[1].y+1); r != 't' {
+		t.Fatalf("the small pane should show its project name, got %q", r)
+	}
+	for _, step := range []struct {
+		key    tcell.Key
+		active int
+	}{{tcell.KeyUp, 4}, {tcell.KeyDown, 0}, {tcell.KeyLeft, 4}, {tcell.KeyRight, 0}, {tcell.KeyRight, 1}} {
+		if err := v.HandleEvent(tcell.NewEventKey(step.key, 0, tcell.ModCtrl)); err != nil {
+			t.Fatal(err)
+		}
+		if !w.sidebar || w.active != step.active {
+			t.Fatalf("switch should keep the layout and focus %d, got %d", step.active, w.active)
+		}
+	}
+	if saved := w.snapshot(); !saved.Sidebar || saved.Focused != 1 {
+		t.Fatalf("the snapshot should preserve layout and focus, got %+v", saved)
 	}
 }
 
@@ -506,9 +568,36 @@ func TestWorkspaceMotionSettlesAndCanBeDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, disabled, _ := pane.GetContent(40, 0)
-	if disabled != settled || v.frameTimer != nil || v.elapsed() != time.Duration(0) || len(c.draft) != 0 {
-		t.Fatal("Alt+M should settle the sweep, stop frame updates, and leave draft input alone")
+	if disabled != settled || v.frameTimer == nil || v.elapsed() != time.Duration(0) || len(c.draft) != 0 {
+		t.Fatal("Alt+M should settle the sweep, keep the clock scheduled, and leave draft input alone")
 	}
+}
+
+func TestWorkspaceChromeReservesSpaceForVersionAndClock(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	const width = 36
+	screen.SetSize(width, 20)
+	version := "2026-12-01 13:45"
+	v := &workspaceView{screen: screen, versionLabel: version}
+	v.renderWorkspaceHeader(width, "Agent Workspace", "1 running · 2 waiting", "1 run · 2 wait")
+	v.renderWorkspaceFooter(width, 19, strings.Repeat("A", width), time.Date(2026, 12, 1, 14, 5, 9, 0, time.Local))
+	check := func(y int, want string) {
+		t.Helper()
+		var row strings.Builder
+		for x := range width {
+			r, _, _, _ := screen.GetContent(x, y)
+			row.WriteRune(r)
+		}
+		if !strings.HasSuffix(row.String(), want+"  ") {
+			t.Errorf("row %d should end in %q, got %q", y, want, row.String())
+		}
+	}
+	check(0, version)
+	check(19, "14:05:09")
 }
 
 func TestF9ContinuesInterruptedTurnWithoutSendingDraft(t *testing.T) {
@@ -557,5 +646,26 @@ func TestOpenSessionIDsAreScopedToAgentAndHome(t *testing.T) {
 	got := w.openSessionIDs(core.SourceClaude, "my-home")
 	if len(got) != 3 || !got["resumed"] || !got["connected"] || !got["fresh"] {
 		t.Fatalf("unexpected open session markers: %v", got)
+	}
+}
+
+func TestOpenSessionTargetsKeepsAgentAndHomeDistinct(t *testing.T) {
+	const id = "same-id"
+	primary := &chat{kind: core.SourceCodex, sessionID: id, home: "primary"}
+	alternate := &chat{kind: core.SourceCodex, sessionID: id, home: "alternate"}
+	claude := &chat{kind: core.SourceClaude, sessionID: id, home: "primary"}
+	w := &workspace{tabs: []*chat{primary, alternate, claude}}
+	w.openSessionTargets([]SessionTarget{
+		{Source: core.NewClaudeDir("primary"), Session: core.Session{ID: id}},
+		{Source: core.NewCodexDir("alternate"), Session: core.Session{ID: id}},
+	})
+	if len(w.tabs) != 3 || w.active != 2 || !w.split {
+		t.Fatal("mixed-agent batch should focus its first existing pane and show the split")
+	}
+	w.openSessionTargets([]SessionTarget{
+		{Source: core.NewCodexDir("alternate"), Session: core.Session{ID: id}},
+	})
+	if len(w.tabs) != 3 || w.active != 1 {
+		t.Fatal("resuming a matching session should focus the pane with the correct home")
 	}
 }

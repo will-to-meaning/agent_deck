@@ -34,7 +34,11 @@ type MemoryView struct {
 }
 
 func NewMemoryView() views.View {
-	return &MemoryView{src: core.CurrentSource()}
+	return NewAgentMemoryView(core.CurrentSource())
+}
+
+func NewAgentMemoryView(source core.Source) views.View {
+	return &MemoryView{src: source}
 }
 
 func (v *MemoryView) Metadata() views.Metadata {

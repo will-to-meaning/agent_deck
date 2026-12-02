@@ -18,12 +18,6 @@ import (
 	"github.com/kira-peter/agent_deck/pkg/views/codexchat"
 	"github.com/kira-peter/agent_deck/pkg/views/projects"
 	"github.com/kira-peter/agent_deck/pkg/views/sessions"
-
-	// Import views to trigger their init() registration
-	_ "github.com/kira-peter/agent_deck/pkg/views/guide"
-	_ "github.com/kira-peter/agent_deck/pkg/views/memory"
-	_ "github.com/kira-peter/agent_deck/pkg/views/overview"
-	_ "github.com/kira-peter/agent_deck/pkg/views/settings"
 )
 
 // tickMsg is sent on every tick to update animations
@@ -48,11 +42,8 @@ var lastViewID string
 var returning bool
 
 func initialModel() model {
-	var extraViews []views.Metadata
-	if entry, ok := codexchat.SavedWorkspaceEntry(); ok {
-		extraViews = append(extraViews, entry)
-	}
-	sel := selector.NewBubbleTeaSelector(extraViews...)
+	sel := selector.NewBubbleTeaSelector(homeEntries()...)
+	sel.SetActivity(codexchat.Activity())
 	sel.SelectByID(lastViewID)
 	return model{
 		selector: sel,
@@ -103,17 +94,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil // ignore keys while the transition plays
 		}
+		switch msg.String() {
+		case "tab":
+			if codexchat.FocusWaiting() {
+				m.selector.SelectByID(codexchat.ViewID)
+				m.selectedViewID = codexchat.ViewID
+				msg = tea.KeyMsg{Type: tea.KeyEnter}
+			}
+		case "f1":
+			m.selector.SelectByID(agentManagementID)
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		}
 		result := m.selector.HandleKey(msg)
 
 		if result == -2 {
 			return m.requestExit()
 		} else if result >= 0 {
-			// 用户按 Enter 选中视图：先播放转场动画，结束后再退出
 			m.selectedViewID = m.selector.GetSelectedViewID()
 			if m.selector.StartTransition(false) {
 				return m, frameCmd()
 			}
-			return m, tea.Quit // 退出 Bubble Tea，返回 main 继续处理
+			return m, tea.Quit
 		}
 		return m, nil
 
@@ -147,6 +148,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tickMsg:
+		m.selector.SetActivity(codexchat.Activity())
 		interval := 80 * time.Millisecond
 		if m.exitPopup != nil {
 			interval = m.exitPopup.refreshInterval(interval)
@@ -280,10 +282,13 @@ func runView(viewID string) bool {
 
 	// Load the view
 	var view views.View
-	if viewID == codexchat.RestoreViewID {
+	switch viewID {
+	case codexchat.RestoreViewID:
 		view = codexchat.NewRestoredWorkspace()
 		viewID, lastViewID = codexchat.ViewID, codexchat.ViewID
-	} else {
+	case newSessionID, agentManagementID:
+		view = agentChooser(viewID)
+	default:
 		view, err = views.GetRegistry().Get(viewID)
 	}
 	if err != nil {
@@ -305,7 +310,7 @@ func runView(viewID string) bool {
 		screen.Hold = false
 		transition.Open(raw, menu, frame)
 	}
-	var workspaceReturn views.View
+	var parents []views.View
 	for {
 		ev := screen.PollEvent()
 		if ev == nil {
@@ -320,18 +325,30 @@ func runView(viewID string) bool {
 		}
 		var sessionPage codexchat.SessionPageRequest
 		var projectPage codexchat.ProjectPageRequest
-		var next views.View
+		var next, returnTo views.View
+		var page homePageRequest
 		switch {
+		case errors.As(err, &page):
+			next, returnTo = page.view, view
 		case errors.As(err, &sessionPage):
 			next = sessions.NewAgentSessionsView(sessionPage.Kind, sessionPage.Home)
-			workspaceReturn = sessionPage.ReturnTo
+			returnTo = sessionPage.ReturnTo
 		case errors.As(err, &projectPage):
 			next = projects.NewAgentProjectsView(projectPage.Kind, projectPage.Home)
-			workspaceReturn = projectPage.ReturnTo
-		case err != nil && err.Error() == "back" && workspaceReturn != nil:
-			next, workspaceReturn = workspaceReturn, nil
+			returnTo = projectPage.ReturnTo
+		case err != nil && err.Error() == "back" && len(parents) > 0:
+			next = parents[len(parents)-1]
+			parents = parents[:len(parents)-1]
 		}
 		if next != nil {
+			if returnTo != nil {
+				// A workspace opened on this page's screen may have requested
+				// a second page. Keep both return destinations.
+				if returnTo != view {
+					parents = append(parents, view)
+				}
+				parents = append(parents, returnTo)
+			}
 			view.Cleanup()
 			if err := next.Init(screen); err != nil {
 				raw.Fini()
@@ -340,7 +357,6 @@ func runView(viewID string) bool {
 			}
 			view = next
 			viewID = next.Metadata().ID
-			lastViewID = viewID
 			menu = nil
 			view.Render()
 			continue
@@ -358,7 +374,7 @@ func runView(viewID string) bool {
 					view.Cleanup()
 					return false
 				case exitWorkspace:
-					workspaceReturn = nil
+					parents = nil
 					codexchat.FocusForExit()
 					if viewID != codexchat.ViewID {
 						view.Cleanup()

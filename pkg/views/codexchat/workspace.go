@@ -25,6 +25,7 @@ type workspace struct {
 	active         int
 	split          bool
 	overview       bool
+	sidebar        bool
 	motionOff      bool
 	before         *paneLayout
 	beforeCloseAll workspaceSnapshot
@@ -52,13 +53,34 @@ func OpenSessions(screen tcell.Screen, source core.Source, sessions []core.Sessi
 }
 
 func (w *workspace) openSessions(kind core.SourceKind, home string, sessions []core.Session) {
+	targets := make([]SessionTarget, 0, len(sessions))
+	source := core.SourceAt(kind, home)
+	for _, session := range sessions {
+		targets = append(targets, SessionTarget{Source: source, Session: session})
+	}
+	w.openSessionTargets(targets)
+}
+
+// SessionTarget identifies an existing session and its original agent home.
+type SessionTarget struct {
+	Source  core.Source
+	Session core.Session
+}
+
+// OpenSessionTargets opens or focuses sessions across multiple agents.
+func OpenSessionTargets(screen tcell.Screen, targets []SessionTarget) error {
+	liveWorkspace.openSessionTargets(targets)
+	return Show(screen)
+}
+
+func (w *workspace) openSessionTargets(targets []SessionTarget) {
 	first := -1
-	for i := range sessions {
-		session := &sessions[i]
+	for _, target := range targets {
+		session := &target.Session
 		if session.ID == "" {
 			continue
 		}
-		w.openFor(kind, session.ProjectPath, home, session)
+		w.openFor(target.Source.Kind(), session.ProjectPath, target.Source.Dir(), session)
 		if first < 0 {
 			first = w.active
 		}
@@ -66,7 +88,7 @@ func (w *workspace) openSessions(kind core.SourceKind, home string, sessions []c
 	if first >= 0 {
 		w.active = first
 	}
-	if len(sessions) > 1 && len(w.tabs) > 1 {
+	if len(targets) > 1 && len(w.tabs) > 1 {
 		w.split = true
 	}
 }
@@ -97,9 +119,10 @@ func OpenSessionIDs(source core.Source) map[string]bool {
 
 func (w *workspace) openSessionIDs(kind core.SourceKind, home string) map[string]bool {
 	ids := make(map[string]bool)
+	homeKey := core.ProjectKey(home)
 	for _, c := range w.tabs {
 		c.mu.Lock()
-		if !c.closed && c.agentKind() == kind && c.home == home {
+		if !c.closed && c.agentKind() == kind && core.ProjectKey(c.home) == homeKey {
 			if c.sessionID != "" {
 				ids[c.sessionID] = true
 			}
@@ -124,6 +147,38 @@ func (w *workspace) exitStatus() (open, running int) {
 		c.mu.Unlock()
 	}
 	return len(w.tabs), running
+}
+
+// Activity reports turns in progress and panes waiting for input.
+func Activity() (running, waiting int) {
+	for _, c := range liveWorkspace.tabs {
+		c.mu.Lock()
+		switch {
+		case len(c.prompts) > 0:
+			waiting++
+		case c.working:
+			running++
+		}
+		c.mu.Unlock()
+	}
+	return
+}
+
+// FocusWaiting selects the next pane that needs input.
+func FocusWaiting() bool {
+	w := &liveWorkspace
+	for offset := 1; offset <= len(w.tabs); offset++ {
+		index := (w.active + offset) % len(w.tabs)
+		c := w.tabs[index]
+		c.mu.Lock()
+		waiting := len(c.prompts) > 0
+		c.mu.Unlock()
+		if waiting {
+			w.active, w.overview = index, false
+			return true
+		}
+	}
+	return false
 }
 
 // FocusForExit shows the active work first when the user jumps to Workspace.
@@ -169,9 +224,10 @@ func Shutdown() error {
 func (w *workspace) openFor(kind core.SourceKind, project, home string, session *core.Session) {
 	w.overview = false
 	if session != nil && session.ID != "" {
+		homeKey := core.ProjectKey(home)
 		for i, c := range w.tabs {
 			c.mu.Lock()
-			matches := c.agentKind() == kind && c.home == home && (c.threadID == session.ID || c.sessionID == session.ID)
+			matches := c.agentKind() == kind && core.ProjectKey(c.home) == homeKey && (c.threadID == session.ID || c.sessionID == session.ID)
 			c.mu.Unlock()
 			if matches {
 				w.active = i
@@ -288,6 +344,8 @@ type workspaceView struct {
 	workspace          *workspace
 	screen             tcell.Screen
 	message            string
+	tokenDetails       bool
+	versionLabel       string
 	menu               workspaceMenu
 	focusSince         time.Time
 	frameTimer         *time.Timer
@@ -325,6 +383,7 @@ func (v *workspaceView) Metadata() views.Metadata {
 
 func (v *workspaceView) Init(screen tcell.Screen) error {
 	v.screen = screen
+	v.versionLabel = core.VersionLabel()
 	v.focusSince = time.Now()
 	if v.menu.kind == menuRoot {
 		w := v.workspace
@@ -372,7 +431,9 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 	case *tcell.EventResize:
 		v.screen.Sync()
 	case *tcell.EventPaste:
-		v.handleDraftPaste(event)
+		if !v.tokenDetails {
+			v.handleDraftPaste(event)
+		}
 	case *tcell.EventInterrupt:
 		if held, ok := event.Data().(ctrlHoldEvent); ok && held.watch == v.stopCtrlWatch {
 
@@ -411,6 +472,17 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		}
 		if v.closingAll {
 			return nil
+		}
+		if v.tokenDetails {
+			switch event.Key() {
+			case tcell.KeyEscape, tcell.KeyF3:
+				v.tokenDetails = false
+				return nil
+			case tcell.KeyCtrlC, tcell.KeyF9:
+				v.tokenDetails = false
+			default:
+				return nil
+			}
 		}
 		if v.bufferDraftKey(event) {
 			return nil
@@ -505,6 +577,12 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			c.mu.Lock()
 			v.message = c.toggleToolDetails()
 			c.mu.Unlock()
+		case tcell.KeyF3:
+			if w.overview {
+				w.overview = false
+				v.focusSince = time.Now()
+			}
+			v.toggleTokenChart()
 		case tcell.KeyF4:
 			w.active = (w.active + len(w.tabs) - 1) % len(w.tabs)
 			w.overview = false
@@ -516,6 +594,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		case tcell.KeyF6:
 			w.split = !w.split
 			w.overview = false
+			w.sidebar = false
 			v.focusSince = time.Now()
 		case tcell.KeyF7:
 			if w.overview {
@@ -523,7 +602,15 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			}
 			v.closeSelectedWindow(w.active)
 		case tcell.KeyF8:
-			w.split, w.overview = true, !w.overview
+			switch {
+			case w.sidebar:
+				w.sidebar = false
+			case w.overview:
+				w.overview, w.sidebar = false, true
+			default:
+				w.overview = true
+			}
+			w.split = true
 			v.focusSince = time.Now()
 		default:
 			if w.overview {
@@ -535,6 +622,19 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		}
 	}
 	return nil
+}
+
+func (v *workspaceView) toggleTokenChart() {
+	w := v.workspace
+	c := w.tabs[w.active]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if v.canExpandPaneTokenChart(c) {
+		c.chartCollapsed = !c.chartCollapsed
+		return
+	}
+	v.tokenDetails = true
+	v.fanClosedAt = time.Time{}
 }
 
 func closeAllBlocked() string {

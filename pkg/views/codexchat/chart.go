@@ -78,43 +78,49 @@ var (
 	chartDim    = baseStyle.Foreground(inkColor(ink.Muted))
 )
 
+func tokenChartFits(rows, width int) bool { return rows >= 2 && width-chartLeft-2 >= 16 }
+
+func (c *chat) hasTokenUsage() bool {
+	if len(c.chart.samples) == 0 {
+		return false
+	}
+	last := c.chart.samples[len(c.chart.samples)-1]
+	return last.Input+last.Output > 0
+}
+
 // drawTokenChart overlays session totals on per-bucket bars using two scales.
-func (c *chat) drawTokenChart(y, rows, width int) int {
+func (c *chat) drawTokenChart(y, rows, width int, expanded bool) int {
+	plotWidth := width - chartLeft - 2
+	expanded = expanded && tokenChartFits(rows, width)
 	heading := local("▾ TOKENS [F3]", "▾ Token 用量 [F3]")
-	if rows < 2 {
-		heading = local("▸ TOKENS", "▸ Token 用量")
-	} else if c.chartCollapsed {
+	if !expanded {
 		heading = local("▸ TOKENS [F3]", "▸ Token 用量 [F3]")
 	}
 	c.draw(2, y, width-4, heading, chartDim.Bold(true))
-	if len(c.chart.samples) == 0 || c.chart.samples[len(c.chart.samples)-1].Input+c.chart.samples[len(c.chart.samples)-1].Output == 0 {
+	if !c.hasTokenUsage() {
 		x := 4 + textwidth.StringWidth(heading)
 		c.draw(x, y, width-x-2, local("Waiting for usage…", "等待用量…"), chartDim)
 		return y + 1
 	}
 	last := c.chart.samples[len(c.chart.samples)-1]
 	total := last.Input + last.Output
-	if c.chartCollapsed || rows < 2 {
+	if !expanded {
 		x := 4 + textwidth.StringWidth(heading)
-		c.draw(x, y, width-x-2, local("◆ Total ", "◆ 累计 ")+strconv.FormatInt(total, 10), baseStyle.Foreground(totalColor))
+		c.draw(x, y, width-x-2, local("◆ Total ", "◆ 累计 ")+compactTokens(total), baseStyle.Foreground(totalColor))
 		return y + 1
 	}
 	legend := []struct {
 		text  string
 		color tcell.Color
 	}{
-		{local("◆ Total ", "◆ 累计 ") + strconv.FormatInt(total, 10), totalColor},
-		{local("■ Input ", "■ 输入 ") + strconv.FormatInt(last.Input, 10), inputColor},
-		{local("■ Output ", "■ 输出 ") + strconv.FormatInt(last.Output, 10), outputColor},
+		{local("◆ Total ", "◆ 累计 ") + compactTokens(total), totalColor},
+		{local("■ Input ", "■ 输入 ") + compactTokens(last.Input), inputColor},
+		{local("■ Output ", "■ 输出 ") + compactTokens(last.Output), outputColor},
 	}
 	legendX := 2
 	for _, label := range legend {
 		c.draw(legendX, y+1, width-legendX-2, label.text, baseStyle.Foreground(label.color))
 		legendX += textwidth.StringWidth(label.text) + 2
-	}
-	plotWidth := width - chartLeft - 2
-	if plotWidth < 16 {
-		return y + 2
 	}
 	data, start, step := c.chart.buckets(max(plotWidth/2, 2), time.Now())
 	c.draw(2, y, width-4, heading+fmt.Sprintf(local("  ·  %s / bar", "  ·  每柱 %s"), step), chartDim.Bold(true))
@@ -132,8 +138,8 @@ func (c *chat) drawTokenChart(y, rows, width int) int {
 		y          int
 		total, bar int64
 	}{{plotY, total, peak}, {axisY, 0, 0}} {
-		c.draw(1, tick.y, 7, axisTokens(tick.total), totalStyle)
-		c.draw(8, tick.y, 7, axisTokens(tick.bar), barScaleStyle)
+		c.draw(1, tick.y, 7, compactTokens(tick.total), totalStyle)
+		c.draw(8, tick.y, 7, compactTokens(tick.bar), barScaleStyle)
 	}
 	for row := 0; row < rows; row++ {
 		c.screen.SetContent(chartLeft-1, plotY+row, '│', nil, borderStyle)
@@ -209,19 +215,19 @@ func (c *chat) drawTokenChart(y, rows, width int) int {
 	return axisY + 2
 }
 
-func axisTokens(n int64) string {
-	switch {
-	case n >= 1_000_000_000_000:
-		return fmt.Sprintf("%.1fT", float64(n)/1e12)
-	case n >= 1_000_000_000:
-		return fmt.Sprintf("%.1fB", float64(n)/1e9)
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1e6)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fK", float64(n)/1e3)
-	default:
+func compactTokens(n int64) string {
+	if n < 1_000 {
 		return strconv.FormatInt(n, 10)
 	}
+	value := float64(n) / 1_000
+	const units = "KMBT"
+	unit := 0
+	for value >= 999.995 && unit < len(units)-1 {
+		value /= 1_000
+		unit++
+	}
+	digits := strconv.FormatFloat(value, 'f', 2, 64)
+	return strings.TrimRight(strings.TrimRight(digits, "0"), ".") + units[unit:unit+1]
 }
 
 func (c *chat) drawTokenBar(x, base, width, rows int, b tokenBucket, peak int64) {

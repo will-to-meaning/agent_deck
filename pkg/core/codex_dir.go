@@ -446,10 +446,10 @@ func (cx *CodexDir) GetMemories() ([]Memory, error) {
 	for _, p := range projects {
 		dir := filepath.Clean(p.Path)
 		// a session started in the Codex home is not a project
-		if dir == "" || seen[projectKey(dir)] || projectKey(dir) == projectKey(cx.Path) {
+		if dir == "" || seen[ProjectKey(dir)] || ProjectKey(dir) == ProjectKey(cx.Path) {
 			continue
 		}
-		seen[projectKey(dir)] = true
+		seen[ProjectKey(dir)] = true
 		for _, name := range codexInstructionFiles {
 			if m, ok := newMemory(MemoryProject, p.Path, filepath.Join(dir, name)); ok {
 				out = append(out, m)
@@ -474,7 +474,7 @@ func (cx *CodexDir) GetProjects() ([]Project, error) {
 	byKey := make(map[string]*Project)
 	var order []string
 	for _, s := range sessions {
-		key := projectKey(s.ProjectPath)
+		key := ProjectKey(s.ProjectPath)
 		p, ok := byKey[key]
 		if !ok {
 			p = &Project{Path: s.ProjectPath, EncodedName: key}
@@ -494,9 +494,12 @@ func (cx *CodexDir) GetProjects() ([]Project, error) {
 	return projects, nil
 }
 
-// projectKey makes paths that differ only in case or a trailing separator
-// count as one project (Windows paths are case-insensitive).
-func projectKey(path string) string {
+// ProjectKey normalizes a directory for matching project records across agents.
+// On Windows it treats paths that differ only in case as the same directory.
+func ProjectKey(path string) string {
+	if path == "" {
+		return ""
+	}
 	p := filepath.Clean(path)
 	if os.PathSeparator == '\\' {
 		p = strings.ToLower(p)
@@ -509,10 +512,10 @@ func (cx *CodexDir) GetProjectSessions(p Project) ([]Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	key := projectKey(p.Path)
+	key := ProjectKey(p.Path)
 	var out []Session
 	for _, s := range sessions {
-		if projectKey(s.ProjectPath) == key {
+		if ProjectKey(s.ProjectPath) == key {
 			out = append(out, s)
 		}
 	}
@@ -522,10 +525,10 @@ func (cx *CodexDir) GetProjectSessions(p Project) ([]Session, error) {
 func (cx *CodexDir) FillUsage(projects []Project) {
 	sessions, _ := cx.load()
 	for i := range projects {
-		key := projectKey(projects[i].Path)
+		key := ProjectKey(projects[i].Path)
 		var u Usage
 		for _, s := range sessions {
-			if projectKey(s.ProjectPath) == key {
+			if ProjectKey(s.ProjectPath) == key {
 				u.Add(cx.usage[s.ID])
 			}
 		}

@@ -13,7 +13,7 @@ type Config struct {
 	Language  string        `json:"language"`  // "en" or "zh"
 	ClaudeDir string        `json:"claudeDir"` // Path to .claude directory
 	CodexDir  string        `json:"codexDir"`  // Path to .codex directory
-	Source    SourceKind    `json:"source"`    // agent whose data is shown
+	Source    SourceKind    `json:"source"`    // preferred agent for new sessions
 	Display   DisplayConfig `json:"display"`
 	mu        sync.RWMutex
 }
@@ -265,14 +265,14 @@ func (c *Config) GetCodexDir() string {
 	return c.CodexDir
 }
 
-// GetSource returns the agent whose data is shown (thread-safe)
+// GetSource returns the saved launch preference.
 func (c *Config) GetSource() SourceKind {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.Source
 }
 
-// SetSource switches the agent whose data is shown and saves the config.
+// SetSource saves the preferred agent for new sessions.
 func (c *Config) SetSource(kind SourceKind) error {
 	c.mu.Lock()
 	c.Source = kind

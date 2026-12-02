@@ -7,8 +7,8 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/i18n"
-	"github.com/kira-peter/agent_deck/pkg/views"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
+	"github.com/kira-peter/agent_deck/pkg/views"
 )
 
 // OverviewView displays summary statistics
@@ -22,8 +22,12 @@ type OverviewView struct {
 
 // NewOverviewView creates a new overview view
 func NewOverviewView() views.View {
+	return NewAgentOverviewView(core.CurrentSource())
+}
+
+func NewAgentOverviewView(source core.Source) views.View {
 	return &OverviewView{
-		src: core.CurrentSource(),
+		src: source,
 	}
 }
 

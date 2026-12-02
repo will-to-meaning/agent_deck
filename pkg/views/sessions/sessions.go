@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -19,7 +20,7 @@ import (
 // SessionsView displays all sessions
 type SessionsView struct {
 	screen       tcell.Screen
-	sessions     []core.Session
+	sessions     []historySession
 	src          core.Source
 	width        int
 	height       int
@@ -30,14 +31,15 @@ type SessionsView struct {
 	detailMode         bool
 	detailLines        []string
 	detailScrollOffset int
-	detailSession      *core.Session
+	detailSession      *historySession
 
 	// Search / filter state
 	searchMode        bool
 	searchQuery       string
 	filterIndex       int // 0=All 1=Today 2=Week 3=Month
-	displayedSessions []core.Session
-	marked            map[string]bool
+	displayedSessions []historySession
+	agentFilter       int
+	marked            map[sessionKey]bool
 	workspaceNotice   string
 
 	// gapAt is the visible list row left blank while rows slide up after a
@@ -50,7 +52,7 @@ type SessionsView struct {
 
 // NewSessionsView creates a new sessions view
 func NewSessionsView() views.View {
-	return newSessionsView(core.CurrentSource())
+	return newSessionsView(nil)
 }
 
 // NewAgentSessionsView opens the session list for the workspace's agent and home.
@@ -82,17 +84,7 @@ func (v *SessionsView) Init(screen tcell.Screen) error {
 	v.screen = screen
 	v.width, v.height = screen.Size()
 
-	sessions, err := v.src.GetSessions()
-	if err != nil {
-		return err
-	}
-
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].Modified.After(sessions[j].Modified)
-	})
-
-	v.sessions = sessions
-	v.rebuildDisplay()
+	v.reloadSessions()
 	return nil
 }
 
@@ -158,7 +150,13 @@ const (
 
 func (v *SessionsView) renderTitle() {
 	filterLabels := []i18n.Text{i18n.FilterAll, i18n.FilterToday, i18n.FilterWeek, i18n.FilterMonth}
-	title := fmt.Sprintf("%s (%d/%d)", i18n.ViewSessions.Get(), len(v.displayedSessions), len(v.sessions))
+	page := i18n.ViewSessions.Get()
+	if v.src == nil {
+		page = (i18n.Text{En: "Session History", Zh: "会话历史"}).Get() + " · " + historyAgentLabel(v.agentFilter)
+	} else {
+		page += " · " + v.src.Kind().Label()
+	}
+	title := fmt.Sprintf("%s (%d/%d)", page, len(v.displayedSessions), len(v.sessions))
 	if v.filterIndex > 0 {
 		title += fmt.Sprintf(" [%s]", filterLabels[v.filterIndex].Get())
 	}
@@ -175,6 +173,11 @@ func (v *SessionsView) renderTitle() {
 
 func (v *SessionsView) renderTableHeader() {
 	y := 4
+	if v.src == nil {
+		v.renderHistoryHeader(y)
+		v.drawHorizontalLine(y + 1)
+		return
+	}
 	headers := []struct {
 		text string
 		col  int
@@ -216,7 +219,7 @@ func (v *SessionsView) renderSessionList() {
 		v.scrollOffset = v.selectedIdx - maxVisible + 1
 	}
 
-	open := codexchat.OpenSessionIDs(v.src)
+	open := make(map[core.Source]map[string]bool)
 	for row := 0; row < maxVisible; row++ {
 		// while closing a gap, rows below it still show the session above
 		i := v.scrollOffset + row
@@ -241,12 +244,21 @@ func (v *SessionsView) renderSessionList() {
 				Background(tcell.ColorLightGreen)
 		}
 		style = v.st(style)
-		if v.marked[session.ID] {
+		if v.marked[session.key()] {
 			v.drawText(startX-2, y, "✓", v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan).Bold(true)))
 		}
 
-		if open[session.ID] {
+		ids, ok := open[session.source]
+		if !ok {
+			ids = codexchat.OpenSessionIDs(session.source)
+			open[session.source] = ids
+		}
+		if ids[session.ID] {
 			v.drawText(startX-1, y, "●", v.st(tcell.StyleDefault.Foreground(tcell.ColorLightGreen)))
+		}
+		if v.src == nil {
+			v.renderHistoryRow(i, row, y, session, style)
+			continue
 		}
 
 		sessionID := session.ID
@@ -255,7 +267,7 @@ func (v *SessionsView) renderSessionList() {
 		}
 		v.drawText(startX+colID, y, fmt.Sprintf("%-8s", sessionID), style)
 
-		path := textwidth.Truncate(sessionPath(session), colPathW)
+		path := textwidth.Truncate(sessionPath(session.Session), colPathW)
 		v.drawText(startX+colPath, y, textwidth.PadRight(path, colPathW), style)
 
 		v.drawText(startX+colMsgs, y, fmt.Sprintf("%-8d", session.MessageCount), style)
@@ -283,18 +295,24 @@ func (v *SessionsView) renderHints() {
 	} else {
 		hints := i18n.HintListActions.Get()
 		workspaceHint := (i18n.Text{En: "● Open · Space: Mark · F4: Open in workspace · F5: New session", Zh: "● 已打开 · 空格 多选 · F4 加入工作区 · F5 新建会话"}).Get()
-		if v.workspaceNotice != "" {
-			workspaceHint = v.workspaceNotice
+		if v.src == nil {
+			hints = (i18n.Text{En: "↑↓ Select · Enter Open · F2 Preview · Tab Agent · / Search · Esc Back",
+				Zh: "↑↓ 选择 · Enter 打开 · F2 预览 · Tab 切换 Agent · / 搜索 · Esc 返回"}).Get()
+			workspaceHint = (i18n.Text{En: "● Open · Space Mark · F4 Open marked · F Time · A Archive · D/d Delete · R Reload",
+				Zh: "● 已打开 · 空格 多选 · F4 打开所选 · F 时间 · A 归档 · D/d 删除 · R 刷新"}).Get()
 		}
 		v.drawCenteredText(y+1, workspaceHint, v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan)))
 		v.drawCenteredText(y, hints, v.st(tcell.StyleDefault.Foreground(tcell.ColorGray)))
+	}
+	if v.workspaceNotice != "" {
+		v.drawCenteredText(2, v.workspaceNotice, v.st(tcell.StyleDefault.Foreground(tcell.ColorYellow)))
 	}
 }
 
 // ── Detail view ────────────────────────────────────────────────────────────
 
 // loadSessionDetail fetches messages for the given session and pre-renders lines.
-func (v *SessionsView) loadSessionDetail(session core.Session) {
+func (v *SessionsView) loadSessionDetail(session historySession) {
 	v.detailSession = &session
 	v.detailScrollOffset = 0
 	v.detailLines = nil
@@ -306,10 +324,7 @@ func (v *SessionsView) loadSessionDetail(session core.Session) {
 	}
 	v.detailLines = append(v.detailLines, fmt.Sprintf("ID: %s", id))
 
-	project := session.ProjectPath
-	if len(project) > v.width-12 {
-		project = "..." + project[len(project)-(v.width-15):]
-	}
+	project := textwidth.Truncate(session.ProjectPath, max(v.width-12, 1))
 	v.detailLines = append(v.detailLines, fmt.Sprintf("Project: %s", project))
 
 	meta := fmt.Sprintf("Messages: %d   Size: %s", session.MessageCount, core.FormatSize(session.Size))
@@ -320,11 +335,11 @@ func (v *SessionsView) loadSessionDetail(session core.Session) {
 		meta += "   [has subagents]"
 	}
 	v.detailLines = append(v.detailLines, meta)
-	v.detailLines = append(v.detailLines, strings.Repeat("─", v.width-4))
+	v.detailLines = append(v.detailLines, strings.Repeat("─", max(v.width-4, 0)))
 	v.detailLines = append(v.detailLines, "")
 
 	// Load messages
-	messages, err := v.src.GetSessionMessages(session, 0)
+	messages, err := session.source.GetSessionMessages(session.Session, 0)
 	if err != nil {
 		v.detailLines = append(v.detailLines, fmt.Sprintf("Error loading messages: %v", err))
 		return
@@ -375,7 +390,7 @@ func (v *SessionsView) renderDetail() {
 	if len(shortID) > 8 {
 		shortID = shortID[:8]
 	}
-	title := fmt.Sprintf("Session Detail: %s", shortID)
+	title := fmt.Sprintf("%s · %s", v.detailSession.source.Kind().Label(), shortID)
 	v.drawCenteredText(1, title, tcell.StyleDefault.
 		Foreground(tcell.ColorLightGreen).Bold(true))
 	v.drawHorizontalLine(3)
@@ -451,12 +466,23 @@ func (v *SessionsView) handleListEvent(ev *tcell.EventKey) error {
 		v.movePrev()
 	case tcell.KeyDown:
 		v.moveNext()
+	case tcell.KeyTab:
+		if v.src == nil {
+			v.agentFilter = (v.agentFilter + 1) % len(historyFilters)
+			v.rebuildDisplay()
+		}
 	case tcell.KeyF4:
-		selected := v.workspaceSelection()
-		if len(selected) > 0 {
-			return v.returnFromWorkspace(codexchat.OpenSessions(v.screen, v.src, selected))
+		if selected := v.workspaceSelection(); len(selected) > 0 {
+			targets := make([]codexchat.SessionTarget, 0, len(selected))
+			for _, session := range selected {
+				targets = append(targets, codexchat.SessionTarget{Source: session.source, Session: session.Session})
+			}
+			return v.returnFromWorkspace(codexchat.OpenSessionTargets(v.screen, targets))
 		}
 	case tcell.KeyF5:
+		if v.src == nil {
+			return nil
+		}
 		project, err := dirpicker.PickDirectory(v.screen)
 		v.width, v.height = v.screen.Size()
 		if err != nil {
@@ -467,23 +493,27 @@ func (v *SessionsView) handleListEvent(ev *tcell.EventKey) error {
 		} else if project != "" {
 			return v.returnFromWorkspace(codexchat.Open(v.screen, project, v.src, nil))
 		}
-	case tcell.KeyEnter:
+	case tcell.KeyEnter, tcell.KeyF2:
 		if len(v.displayedSessions) > 0 && v.selectedIdx < len(v.displayedSessions) {
-			v.loadSessionDetail(v.displayedSessions[v.selectedIdx])
+			session := v.displayedSessions[v.selectedIdx]
+			if v.src == nil && ev.Key() == tcell.KeyEnter {
+				return v.returnFromWorkspace(codexchat.Open(v.screen, session.ProjectPath, session.source, &session.Session))
+			}
+			v.loadSessionDetail(session)
 			v.detailMode = true
 		}
 	case tcell.KeyRune:
 		switch ev.Rune() {
 		case ' ':
 			if v.selectedIdx >= 0 && v.selectedIdx < len(v.displayedSessions) {
-				id := v.displayedSessions[v.selectedIdx].ID
+				key := v.displayedSessions[v.selectedIdx].key()
 				if v.marked == nil {
-					v.marked = make(map[string]bool)
+					v.marked = make(map[sessionKey]bool)
 				}
-				if v.marked[id] {
-					delete(v.marked, id)
-				} else if id != "" {
-					v.marked[id] = true
+				if v.marked[key] {
+					delete(v.marked, key)
+				} else if key.id != "" {
+					v.marked[key] = true
 				}
 			}
 		case 'q', 'Q':
@@ -516,16 +546,16 @@ func (v *SessionsView) handleListEvent(ev *tcell.EventKey) error {
 	return nil
 }
 
-func (v *SessionsView) workspaceSelection() []core.Session {
+func (v *SessionsView) workspaceSelection() []historySession {
 	if len(v.marked) == 0 {
 		if v.selectedIdx >= 0 && v.selectedIdx < len(v.displayedSessions) {
-			return []core.Session{v.displayedSessions[v.selectedIdx]}
+			return []historySession{v.displayedSessions[v.selectedIdx]}
 		}
 		return nil
 	}
-	var selected []core.Session
+	var selected []historySession
 	for _, session := range v.sessions {
-		if v.marked[session.ID] {
+		if v.marked[session.key()] {
 			selected = append(selected, session)
 		}
 	}
@@ -542,22 +572,47 @@ func (v *SessionsView) returnFromWorkspace(err error) error {
 	return err
 }
 
+func (v *SessionsView) loadSessions() error {
+	var sources []core.Source
+	if v.src != nil {
+		sources = []core.Source{core.SourceAt(v.src.Kind(), v.src.Dir())}
+	} else {
+		for _, kind := range core.AvailableSourceKinds() {
+			sources = append(sources, core.ConfiguredSource(kind))
+		}
+	}
+	var records []historySession
+	var loadErrors []error
+	for _, source := range sources {
+		sessions, err := source.GetSessions()
+		if err != nil {
+			loadErrors = append(loadErrors, fmt.Errorf("%s: %w", source.Kind().Label(), err))
+			continue
+		}
+		for _, session := range sessions {
+			records = append(records, historySession{Session: session, source: source})
+		}
+	}
+	if len(sources) != len(loadErrors) || len(sources) == 0 {
+		v.sessions = records
+	}
+	sort.SliceStable(v.sessions, func(i, j int) bool {
+		return v.sessions[i].Modified.After(v.sessions[j].Modified)
+	})
+	return errors.Join(loadErrors...)
+}
+
 func (v *SessionsView) reloadSessions() {
-	source := core.SourceAt(v.src.Kind(), v.src.Dir())
-	sessions, err := source.GetSessions()
-	if err != nil {
-		v.workspaceNotice = err.Error()
-		return
-	}
-	var id string
+	var selected sessionKey
 	if v.selectedIdx >= 0 && v.selectedIdx < len(v.displayedSessions) {
-		id = v.displayedSessions[v.selectedIdx].ID
+		selected = v.displayedSessions[v.selectedIdx].key()
 	}
-	sort.Slice(sessions, func(i, j int) bool { return sessions[i].Modified.After(sessions[j].Modified) })
-	v.src, v.sessions = source, sessions
+	if err := v.loadSessions(); err != nil {
+		v.workspaceNotice = strings.ReplaceAll(err.Error(), "\n", " · ")
+	}
 	v.rebuildDisplay()
 	for i, session := range v.displayedSessions {
-		if session.ID == id {
+		if session.key() == selected {
 			v.selectedIdx = i
 			break
 		}
@@ -663,15 +718,18 @@ func (v *SessionsView) rebuildDisplay() {
 	}
 
 	q := strings.ToLower(v.searchQuery)
-	var result []core.Session
+	var result []historySession
 	for _, s := range v.sessions {
 		if v.filterIndex > 0 && s.Modified.Before(cutoff) {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(s.FirstPrompt), q) {
+		if !v.matchesHistoryFilter(s, q) {
 			continue
 		}
 		result = append(result, s)
+	}
+	if v.src == nil {
+		result = groupHistory(result)
 	}
 	v.displayedSessions = result
 	v.selectedIdx = 0
@@ -680,42 +738,42 @@ func (v *SessionsView) rebuildDisplay() {
 
 // deleteSession deletes a session after the user confirms in a dialog. The
 // delete animation is the feedback, so success shows no message box.
-func (v *SessionsView) deleteSession(session core.Session) {
-	if !v.src.CanDelete() {
+func (v *SessionsView) deleteSession(session historySession) {
+	if !session.source.CanDelete() {
 		v.showResultBox(i18n.MsgDeleteUnsupported.Get(), tcell.ColorYellow, 0)
 		return
 	}
-	if !v.confirmDeleteSession(session) {
+	if !v.confirmDeleteSession(session.Session) {
 		return
 	}
-	if err := v.removeSession(session, v.src.DeleteSession); err != nil {
+	if err := v.removeSession(session, session.source.DeleteSession); err != nil {
 		v.showResultBox(fmt.Sprintf("%s: %v", i18n.DeleteDlgFailed.Get(), err), tcell.ColorRed, 0)
 	}
 }
 
 // quickDeleteSession deletes a session immediately, without confirmation or a
 // success message. Failures are still reported.
-func (v *SessionsView) quickDeleteSession(session core.Session) {
-	if !v.src.CanDelete() {
+func (v *SessionsView) quickDeleteSession(session historySession) {
+	if !session.source.CanDelete() {
 		v.showResultBox(i18n.MsgDeleteUnsupported.Get(), tcell.ColorYellow, 0)
 		return
 	}
-	if err := v.removeSession(session, v.src.DeleteSession); err != nil {
+	if err := v.removeSession(session, session.source.DeleteSession); err != nil {
 		v.showResultBox(fmt.Sprintf("%s: %v", i18n.DeleteDlgFailed.Get(), err), tcell.ColorRed, 0)
 	}
 }
 
 // archiveSession moves a session out of the list after the user confirms.
 // Like delete, the row animation is the feedback on success.
-func (v *SessionsView) archiveSession(session core.Session) {
-	if !v.src.CanDelete() {
+func (v *SessionsView) archiveSession(session historySession) {
+	if !session.source.CanDelete() {
 		v.showResultBox(i18n.MsgDeleteUnsupported.Get(), tcell.ColorYellow, 0)
 		return
 	}
 	if !v.confirmArchiveSession(session) {
 		return
 	}
-	if err := v.removeSession(session, v.src.ArchiveSession); err != nil {
+	if err := v.removeSession(session, session.source.ArchiveSession); err != nil {
 		v.showResultBox(fmt.Sprintf("%s: %v", i18n.ArchiveDlgFailed.Get(), err), tcell.ColorRed, 0)
 	}
 }
@@ -723,20 +781,20 @@ func (v *SessionsView) archiveSession(session core.Session) {
 // removeSession runs op (delete or archive) on the session and then animates
 // the row away: the shot erases it, the session is dropped from the list and
 // the rows below slide up. The selection stays in range.
-func (v *SessionsView) removeSession(session core.Session, op func(core.Session) error) error {
+func (v *SessionsView) removeSession(session historySession, op func(core.Session) error) error {
 	v.renderList(true) // keep the dimmed backdrop while the agent CLI runs
 	v.screen.Show()
-	if err := op(session); err != nil {
+	if err := op(session.Session); err != nil {
 		return err
 	}
-	delete(v.marked, session.ID)
+	delete(v.marked, session.key())
 
 	v.Render() // the list as it was, without any dialog on top
 	gap := v.selectedIdx - v.scrollOffset
 	v.animateShot(v.selectedRowY())
 
 	for i, s := range v.sessions {
-		if s.ID == session.ID {
+		if s.key() == session.key() {
 			v.sessions = append(v.sessions[:i], v.sessions[i+1:]...)
 			break
 		}

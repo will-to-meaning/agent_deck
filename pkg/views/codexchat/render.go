@@ -22,10 +22,6 @@ func (c *chat) render() {
 		c.renderPrompt(width, height)
 		return
 	}
-	chartRows := min((height-8)/4, 5)
-	if height < 18 || width < 52 {
-		chartRows = 0
-	}
 	var lines []draftLine
 	var cursorRow int
 	compact := c.compactDraft()
@@ -35,7 +31,7 @@ func (c *chat) render() {
 		inputRows = min(len(lines), max(1, min(height/3, 6)))
 	}
 	inputTop := height - 2 - inputRows
-	y := c.drawTokenChart(3, min(chartRows, max(0, inputTop-7)), width)
+	y := c.drawTokenChart(3, c.tokenChartRows(height, inputTop), width, !c.chartCollapsed)
 	if c.notice != "" {
 		c.draw(2, y, width-4, cleanLine(c.notice), baseStyle.Foreground(inkColor(ink.Warning)))
 		y++
@@ -56,6 +52,27 @@ func (c *chat) render() {
 		tools = local("F2 Hide tool details", "F2 收起工具详情")
 	}
 	c.draw(2, height-1, width-4, c.stopHint()+local(" · Enter Newline · Ctrl+Enter Send · Shift+Tab Mode · ", " · Enter 换行 · Ctrl+Enter 发送 · Shift+Tab 模式 · ")+tools+local(" · PgUp/Dn Scroll", " · PgUp/Dn 滚动"), chartDim)
+}
+
+func (c *chat) tokenChartRows(height, inputTop int) int {
+	// Keep room below an expanded chart for the transcript and its borders.
+	rows := min((height-8)/4, 5, inputTop-11)
+	if c.notice != "" {
+		rows--
+	}
+	return rows
+}
+
+func (c *chat) canExpandTokenChart(width, height int) bool {
+	if len(c.prompts) > 0 || !c.hasTokenUsage() {
+		return false
+	}
+	rows := 3
+	if !c.compactDraft() {
+		lines, _ := c.draftLines()
+		rows = min(len(lines), max(1, min(height/3, 6)))
+	}
+	return tokenChartFits(c.tokenChartRows(height, height-2-rows), width)
 }
 
 func (c *chat) renderTranscript(top, bottom, width int) {

@@ -3,7 +3,6 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -86,46 +85,20 @@ func indexOf(choices []string, cur string) int {
 // buildRows lays out the whole page from the current config and settings.
 func (v *SettingsView) buildRows() []row {
 	var rows []row
-	cfg := v.config
-	disp := cfg.GetDisplay()
-
-	// ── AgentDeck ─────────────────────────────────────────────────
-	rows = append(rows, row{kind: kindHeader, label: i18n.SetSecManager.Get()})
-
-	saveDisp := func(fn func(*core.DisplayConfig)) error { return cfg.UpdateDisplay(fn) }
-	cycleDisp := func(label string, cur string, choices []string, set func(*core.DisplayConfig, string)) row {
-		return row{
-			kind: kindCycle, label: label, value: cur,
-			choices: choices,
-			apply:   func(in string) error { return saveDisp(func(d *core.DisplayConfig) { set(d, in) }) },
-		}
+	if v.source == nil {
+		return v.managerRows()
 	}
-	rows = append(rows,
-		cycleDisp(i18n.SetDateFormat.Get(), disp.DateFormat, []string{"relative", "absolute"},
-			func(d *core.DisplayConfig, s string) { d.DateFormat = s }),
-		cycleDisp(i18n.SetSizeUnit.Get(), disp.SizeUnit, []string{"auto", "KB", "MB"},
-			func(d *core.DisplayConfig, s string) { d.SizeUnit = s }),
-		row{
-			kind: kindText, label: i18n.SetItemsPerPage.Get(),
-			value: strconv.Itoa(disp.ItemsPerPage), seed: strconv.Itoa(disp.ItemsPerPage), isInt: true,
-			apply: func(in string) error {
-				n, _ := strconv.Atoi(in)
-				return saveDisp(func(d *core.DisplayConfig) { d.ItemsPerPage = max(n, 1) })
-			},
-		},
-	)
 
 	// Codex keeps its settings in config.toml; for now the page only offers
 	// to open it.
-	if cfg.GetSource() == core.SourceCodex {
-		codexDir := cfg.GetCodexDir()
-		configPath := filepath.Join(codexDir, "config.toml")
+	if v.source.Kind() == core.SourceCodex {
+		codexDir := v.source.Dir()
+		configPath := v.source.ConfigPath()
 		rows = append(rows,
 			row{kind: kindHeader, label: i18n.SetSecCodex.Get()},
 			row{kind: kindOpen, label: i18n.SetOpenCodexConfig.Get(), value: configPath, path: configPath},
 			row{kind: kindHeader, label: i18n.SetSecFiles.Get()},
 			row{kind: kindOpen, label: i18n.SetOpenCodexDir.Get(), value: codexDir, path: codexDir},
-			row{kind: kindOpen, label: i18n.SetOpenManager.Get(), value: core.GetConfigPath(), path: core.GetConfigPath()},
 		)
 		return rows
 	}
@@ -162,15 +135,47 @@ func (v *SettingsView) buildRows() []row {
 	}
 
 	// ── Files ──────────────────────────────────────────────────────────
-	claudeDir := cfg.GetClaudeDir()
+	claudeDir := v.source.Dir()
 	rows = append(rows,
 		row{kind: kindHeader, label: i18n.SetSecFiles.Get()},
 		row{kind: kindOpen, label: i18n.SetOpenClaudeDir.Get(), value: claudeDir, path: claudeDir},
-		row{kind: kindOpen, label: i18n.SetOpenSettings.Get(), value: filepath.Join(claudeDir, "settings.json"),
-			path: filepath.Join(claudeDir, "settings.json")},
-		row{kind: kindOpen, label: i18n.SetOpenManager.Get(), value: core.GetConfigPath(), path: core.GetConfigPath()},
+		row{kind: kindOpen, label: i18n.SetOpenSettings.Get(), value: v.source.ConfigPath(),
+			path: v.source.ConfigPath()},
 	)
 	return rows
+}
+
+func (v *SettingsView) managerRows() []row {
+	var rows []row
+	cfg := v.config
+	disp := cfg.GetDisplay()
+	// ── AgentDeck ─────────────────────────────────────────────────
+	rows = append(rows, row{kind: kindHeader, label: i18n.SetSecManager.Get()})
+
+	saveDisp := func(fn func(*core.DisplayConfig)) error { return cfg.UpdateDisplay(fn) }
+	cycleDisp := func(label string, cur string, choices []string, set func(*core.DisplayConfig, string)) row {
+		return row{
+			kind: kindCycle, label: label, value: cur,
+			choices: choices,
+			apply:   func(in string) error { return saveDisp(func(d *core.DisplayConfig) { set(d, in) }) },
+		}
+	}
+	rows = append(rows,
+		cycleDisp(i18n.SetDateFormat.Get(), disp.DateFormat, []string{"relative", "absolute"},
+			func(d *core.DisplayConfig, s string) { d.DateFormat = s }),
+		cycleDisp(i18n.SetSizeUnit.Get(), disp.SizeUnit, []string{"auto", "KB", "MB"},
+			func(d *core.DisplayConfig, s string) { d.SizeUnit = s }),
+		row{
+			kind: kindText, label: i18n.SetItemsPerPage.Get(),
+			value: strconv.Itoa(disp.ItemsPerPage), seed: strconv.Itoa(disp.ItemsPerPage), isInt: true,
+			apply: func(in string) error {
+				n, _ := strconv.Atoi(in)
+				return saveDisp(func(d *core.DisplayConfig) { d.ItemsPerPage = max(n, 1) })
+			},
+		},
+	)
+
+	return append(rows, row{kind: kindOpen, label: i18n.SetOpenManager.Get(), value: core.GetConfigPath(), path: core.GetConfigPath()})
 }
 
 // claudeRows are the well-known keys of settings.json. Keys that are not set
