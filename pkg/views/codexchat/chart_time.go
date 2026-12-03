@@ -11,6 +11,13 @@ type tokenTimeMarker struct {
 	at     time.Time
 }
 
+const timeAxisDayFormat = "01/02"
+
+func timeAxisDayColor(day int) visual.RGB {
+	colors := [...]visual.RGB{flowCyan, flowViolet}
+	return visual.Mix(ink.Muted, colors[day%len(colors)], .65)
+}
+
 func localDayStart(at time.Time) time.Time {
 	at = at.Local()
 	year, month, day := at.Date()
@@ -19,7 +26,6 @@ func localDayStart(at time.Time) time.Time {
 
 func (c *chat) drawTokenTimeAxis(y, width int, buckets []tokenBucket, start, end time.Time, step time.Duration) {
 	day := localDayStart(start)
-	colors := [...]visual.RGB{flowCyan, flowViolet}
 	color := 0
 	var boundaries []tokenTimeMarker
 	// Each bucket occupies the same fraction of the plot. Do not paint a
@@ -38,8 +44,7 @@ func (c *chat) drawTokenTimeAxis(y, width int, buckets []tokenBucket, start, end
 			glyph = '┯'
 			boundaries = append(boundaries, tokenTimeMarker{col, day})
 		}
-		fg := visual.Mix(ink.Muted, colors[color], .65)
-		c.screen.SetContent(chartLeft+col, y, glyph, nil, baseStyle.Foreground(inkColor(fg)))
+		c.screen.SetContent(chartLeft+col, y, glyph, nil, baseStyle.Foreground(inkColor(timeAxisDayColor(color))))
 	}
 	c.drawTokenTimeLabels(y+1, width, buckets, boundaries, start, end, step)
 }
@@ -58,7 +63,6 @@ func tokenAxisClockFormat(width int, start, end time.Time, step time.Duration) s
 
 func (c *chat) drawTokenTimeLabels(y, width int, buckets []tokenBucket, days []tokenTimeMarker, start, end time.Time, step time.Duration) {
 	clock := tokenAxisClockFormat(width, start, end, step)
-	const dayFormat = "01/02"
 	occupied := make([]bool, width)
 	seen := make(map[int64]bool)
 	place := func(x int, at time.Time, label string) {
@@ -80,7 +84,7 @@ func (c *chat) drawTokenTimeLabels(y, width int, buckets []tokenBucket, days []t
 	startLabel := start.Local().Format(clock)
 	place(0, start, startLabel)
 	for i, marker := range days {
-		label := marker.at.Format(dayFormat)
+		label := marker.at.Format(timeAxisDayFormat)
 		x := min(marker.column-len(label)/2, width-len(label))
 		if i == 0 {
 			x = max(len(startLabel)+1, x)

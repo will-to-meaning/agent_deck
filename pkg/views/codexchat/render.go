@@ -161,9 +161,11 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	fullWidth := width
 	transcriptBottom := bottom
 	history := &c.historyTimeline
+	appearance := c.chatAppearance()
 	if pane != nil {
 		pane.transcriptBounds = paneBounds{x: pane.x + 2, y: pane.y + top, width: width - 4, height: bottom - top}
-		width -= history.slidingWidth(pane, bottom-top >= 2 && c.scroll > 0 && history.scrollable, width)
+		columns := historyTimelineWidth(width, appearance["clock"])
+		width -= history.slidingWidth(pane, bottom-top >= 2 && c.scroll > 0 && history.scrollable, columns)
 	}
 	_, _, transfer, transferFrame := c.renderingDraft()
 	thinking := c.showThinking() && transfer == nil
@@ -195,7 +197,6 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		spacer      bool
 		position    transcriptPosition
 	}
-	appearance := c.chatAppearance()
 	spaced := appearance["density"] == "comfortable"
 	var rows []renderedRow
 	anchor := history.anchor

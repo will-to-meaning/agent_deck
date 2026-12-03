@@ -313,6 +313,7 @@ func (c *chat) applyProcessEvent(event processEvent) {
 		return
 	}
 	if event.err != nil {
+		c.finishCodexHistory()
 		c.finishCodexPlayback(time.Now())
 		c.notice, c.ready, c.working = event.err.Error(), false, false
 		c.connecting = false

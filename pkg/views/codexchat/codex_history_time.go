@@ -1,11 +1,68 @@
 package codexchat
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/kira-peter/agent_deck/pkg/core"
 )
+
+func (c *chat) requestCodexHistory(cursor string) bool {
+	params := map[string]any{"threadId": c.threadID, "limit": 50, "sortDirection": "desc", "itemsView": "full"}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
+	return c.request("thread/turns/list", params)
+}
+
+func (c *chat) readCodexHistoryPage(raw json.RawMessage) {
+	var page struct {
+		Data       []turn `json:"data"`
+		NextCursor string `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		c.notice = local("Could not read Codex history: ", "无法读取 Codex 历史：") + err.Error()
+	} else {
+		c.codexHistoryTurns = append(c.codexHistoryTurns, page.Data...)
+		if cursor := page.NextCursor; cursor != "" {
+			if _, seen := c.codexHistoryCursors[cursor]; seen {
+				c.notice = local("History load stopped at a repeated cursor.", "历史记录加载遇到重复游标。")
+			} else {
+				if c.codexHistoryCursors == nil {
+					c.codexHistoryCursors = make(map[string]struct{})
+				}
+				c.codexHistoryCursors[cursor] = struct{}{}
+				if !c.requestCodexHistory(cursor) {
+					c.finishCodexHistory()
+				}
+				return
+			}
+		}
+	}
+	c.finishCodexHistory()
+	c.ready, c.connecting = true, false
+}
+
+func (c *chat) finishCodexHistory() {
+	if turns := c.codexHistoryTurns; len(turns) > 0 {
+		matchCodexHistoryTimes(turns, c.codexHistory)
+		// Notifications may arrive while the older turns are loading.
+		// Reapply those items last so their newer content wins by ID.
+		live := c.items
+		c.items = nil
+		c.itemIndex = make(map[string]int, len(live)+len(turns))
+		for i := len(turns) - 1; i >= 0; i-- {
+			for _, entry := range turns[i].Items {
+				c.saveItem(entry)
+			}
+		}
+		for _, entry := range live {
+			c.saveItem(entry)
+		}
+	}
+	c.codexHistoryTurns, c.codexHistoryCursors, c.codexHistory = nil, nil, nil
+}
 
 func codexHistoryKey(role, text string) string {
 	return role + "\x00" + strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))

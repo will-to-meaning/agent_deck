@@ -2,6 +2,7 @@ package codexchat
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -30,7 +31,7 @@ type transcriptTimeline struct {
 	from       float64
 }
 
-func (h *transcriptTimeline) slidingWidth(pane *paneScreen, open bool, width int) int {
+func (h *transcriptTimeline) slidingWidth(pane *paneScreen, open bool, columns int) int {
 	now := pane.transcriptFrameAt
 	if now.IsZero() {
 		h.open, h.started = open, time.Time{}
@@ -40,11 +41,24 @@ func (h *transcriptTimeline) slidingWidth(pane *paneScreen, open bool, width int
 		h.open, h.started, h.from = open, now, phase
 	}
 	pane.historySliding = (open && phase < 1) || (!open && phase > 0)
-	columns := 20
-	if width >= 48 {
-		columns = 25
-	}
 	return int(math.Round(float64(columns) * visual.EaseInOutCubic(phase)))
+}
+
+func historyTimelineWidth(width int, clock string) int {
+	if clock != "12h" {
+		return 7 // Axis, five-character date or time, and edge padding.
+	}
+	if width < 48 {
+		return 8 // Compact 12-hour time, e.g. 11:04p.
+	}
+	return 10
+}
+
+func historyTimeLabel(at time.Time, clock string, width int) string {
+	if clock == "12h" && width < 48 {
+		return strings.TrimSuffix(at.Local().Format("3:04pm"), "m")
+	}
+	return formatChatTime(at, clock)
 }
 
 func (h *transcriptTimeline) phase(now time.Time) float64 {
@@ -77,43 +91,57 @@ type transcriptHistoryPress struct {
 	target transcriptPosition
 }
 
+type transcriptTimeMark struct {
+	index, day int
+	newDay     bool
+}
+
 func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width int, clock string) {
 	for y := top; y < bottom; y++ {
 		c.draw(left, y, 1, "│", borderStyle)
 	}
-	labelX := left + 2
+	labelX := left + 1
 	available := width - labelX - 1
-	button := func(y int, label string, target transcriptPosition, style tcell.Style) {
+	button := func(y int, glyph, label string, target transcriptPosition, style tcell.Style) {
 		labelWidth := textwidth.StringWidth(label)
 		if available < labelWidth {
 			return
 		}
-		c.draw(left, y, 1, "├", borderStyle)
+		c.draw(left, y, 1, glyph, style)
 		c.draw(labelX, y, available, label, style)
 		if c.historyTimeline.open {
 			pane.historyHits = append(pane.historyHits, transcriptHistoryHit{
-				x: pane.x + left, y: pane.y + y, width: labelWidth + 2, target: target,
+				x: pane.x + left, y: pane.y + y, width: labelWidth + 1, target: target,
 			})
 		}
 	}
-	button(top, local("↑ First", "↑ 回到最初"), transcriptPosition{item: historyOldest}, baseStyle)
+	button(top, "↑", local("First", "最初"), transcriptPosition{item: historyOldest}, baseStyle)
 	if bottom-top < 2 {
 		return
 	}
-	button(bottom-1, local("↓ Latest", "↓ 回到最新"), transcriptPosition{item: historyLatest}, baseStyle)
-	slots := min(7, bottom-top-2)
-	if slots == 0 {
+	button(bottom-1, "↓", local("End", "最新"), transcriptPosition{item: historyLatest}, baseStyle)
+	span := bottom - top - 2
+	if span == 0 {
 		return
 	}
-	var marks []int
-	var previous time.Time
+	var marks []transcriptTimeMark
+	var previous, day time.Time
+	dayIndex := 0
 	for i, entry := range c.items {
 		if !hasTranscriptTime(entry) {
 			continue
 		}
 		at := entry.at.Local()
-		if previous.IsZero() || at.Sub(previous) >= 5*time.Minute || at.Year() != previous.Year() || at.YearDay() != previous.YearDay() {
-			marks = append(marks, i)
+		start := localDayStart(at)
+		newDay := !start.Equal(day)
+		if newDay {
+			if !day.IsZero() {
+				dayIndex++
+			}
+			day = start
+		}
+		if newDay || at.Sub(previous) >= 5*time.Minute {
+			marks = append(marks, transcriptTimeMark{index: i, day: dayIndex, newDay: newDay})
 		}
 		previous = at
 	}
@@ -121,27 +149,35 @@ func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width in
 		return
 	}
 	current := 0
-	for i, index := range marks {
-		if index >= c.historyTimeline.focusItem {
+	for i, mark := range marks {
+		if mark.index >= c.historyTimeline.focusItem {
 			break
 		}
 		current = i
 	}
-	count := min(slots, len(marks))
+	count := min(max(1, span/2), len(marks))
 	first := max(0, min(current-count/2, len(marks)-count))
-	date := "01-02"
-	if width >= 48 {
-		date = "2006-01-02"
-	}
-	for i, index := range marks[first : first+count] {
-		row := top + 1 + (bottom-top-2)*(i*2+1)/(2*count)
-		entry := c.items[index]
-		stamp := entry.at.Local().Format(date) + " " + formatChatTime(entry.at, clock)
-		style := chartDim
-		if first+i == current {
-			style = baseStyle.Foreground(inkColor(ink.Accent)).Bold(true)
+	for i, mark := range marks[first : first+count] {
+		start := top + 1 + span*i/count
+		end := top + 1 + span*(i+1)/count
+		style := baseStyle.Foreground(inkColor(timeAxisDayColor(mark.day)))
+		for y := start; y < end; y++ {
+			c.draw(left, y, 1, "│", style)
 		}
-		button(row, stamp, transcriptPosition{item: index + 1, id: entry.ID}, style)
+		entry := c.items[mark.index]
+		target := transcriptPosition{item: mark.index + 1, id: entry.ID}
+		label := historyTimeLabel(entry.at, clock, width)
+		glyph := "├"
+		if first+i == current {
+			glyph, style = "◆", style.Bold(true)
+		}
+		if i == 0 || mark.newDay {
+			button(start, "╞", entry.at.Local().Format(timeAxisDayFormat), target, style)
+			start++
+		}
+		if start < end {
+			button(start, glyph, label, target, style)
+		}
 	}
 }
 

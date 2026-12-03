@@ -98,7 +98,7 @@ func TestTranscriptTimelineSlideEasesInBothDirections(t *testing.T) {
 		var widths [5]int
 		for i := range widths {
 			pane.transcriptFrameAt = now.Add(time.Duration(i) * historySlideDuration / 4)
-			widths[i] = timeline.slidingWidth(pane, open, 80)
+			widths[i] = timeline.slidingWidth(pane, open, 10)
 		}
 		if pane.historySliding || open && (widths[0] != 0 || widths[4] == 0) || !open && (widths[0] == 0 || widths[4] != 0) {
 			t.Fatalf("incorrect slide endpoints when open=%v: %v", open, widths)
@@ -112,5 +112,46 @@ func TestTranscriptTimelineSlideEasesInBothDirections(t *testing.T) {
 			t.Fatalf("slide should start and end slower than the middle when open=%v: %v", open, widths)
 		}
 		now = now.Add(historySlideDuration)
+	}
+}
+
+func TestTranscriptTimelineUsesCompactLabelsAndDayColors(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	const width, height = 36, 12
+	screen.SetSize(width, height)
+	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: width, height: height}}
+	start := time.Date(2026, 12, 1, 23, 58, 0, 0, time.Local)
+	c := &chat{screen: pane, historyTimeline: transcriptTimeline{open: true, focusItem: 2}, items: []item{
+		{ID: "a", Type: "agentMessage", Text: "Before midnight", at: start},
+		{ID: "b", Type: "agentMessage", Text: "After midnight", at: start.Add(3 * time.Minute)},
+	}}
+	columns := historyTimelineWidth(width, "12h")
+	if columns != 8 || historyTimelineWidth(80, "12h") != 10 || historyTimelineWidth(80, "24h") != 7 {
+		t.Fatal("timeline width should adapt to the pane and clock format")
+	}
+	left := width - columns
+	c.drawHistoryTimeline(pane, 0, height, left, width, "12h")
+	var colors []tcell.Color
+	var labels []string
+	for _, hit := range pane.historyHits {
+		if hit.target.item <= 0 {
+			continue
+		}
+		_, _, style, _ := screen.GetContent(left, hit.y)
+		fg, _, _ := style.Decompose()
+		colors = append(colors, fg)
+		var text []rune
+		for x := hit.x + 1; x < hit.x+hit.width; x++ {
+			r, _, _, _ := screen.GetContent(x, hit.y)
+			text = append(text, r)
+		}
+		labels = append(labels, string(text))
+	}
+	if fmt.Sprint(labels) != "[12/01 11:58p 12/02 12:01a]" || len(colors) != 4 || colors[0] != colors[1] || colors[2] != colors[3] || colors[0] == colors[2] {
+		t.Fatalf("expected compact date and time labels with alternating day colors: %v", labels)
 	}
 }

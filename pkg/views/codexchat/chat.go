@@ -97,6 +97,8 @@ type chat struct {
 	items               []item
 	itemIndex           map[string]int
 	codexHistory        []core.SessionMessage
+	codexHistoryTurns   []turn
+	codexHistoryCursors map[string]struct{}
 	codexPlayback       map[string]*codexPlayback
 	codexResponding     bool
 	quota               codexQuota
@@ -207,7 +209,8 @@ func (c *chat) response(msg rpcMessage) {
 		case "initialize", "thread/start", "thread/resume":
 			c.ready, c.connecting = false, false
 		case "thread/turns/list":
-			c.codexHistory = nil
+			c.notice = local("History load incomplete: ", "历史记录未加载完：") + msg.Error.Message
+			c.finishCodexHistory()
 			c.ready, c.connecting = true, false
 		case "turn/start":
 			c.working, c.interruptPending = false, false
@@ -254,22 +257,14 @@ func (c *chat) response(msg rpcMessage) {
 		c.modeReported = result.CollaborationMode.Mode
 		c.used = method == "thread/resume"
 		if c.used && !c.keepItems {
-			c.request("thread/turns/list", map[string]any{"threadId": c.threadID, "limit": 10, "sortDirection": "desc", "itemsView": "full"})
+			if !c.requestCodexHistory("") {
+				c.finishCodexHistory()
+			}
 		} else {
 			c.ready, c.connecting = true, false
 		}
 	case "thread/turns/list":
-		var result struct{ Data []turn }
-		if json.Unmarshal(msg.Result, &result) == nil {
-			matchCodexHistoryTimes(result.Data, c.codexHistory)
-			for i := len(result.Data) - 1; i >= 0; i-- {
-				for _, entry := range result.Data[i].Items {
-					c.saveItem(entry)
-				}
-			}
-		}
-		c.codexHistory = nil
-		c.ready, c.connecting = true, false
+		c.readCodexHistoryPage(msg.Result)
 	case "model/list":
 		var result struct{ Data []struct{ ID, Model string } }
 		if json.Unmarshal(msg.Result, &result) == nil {
