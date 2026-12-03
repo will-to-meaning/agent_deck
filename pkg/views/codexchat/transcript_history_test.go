@@ -73,7 +73,14 @@ func TestWorkspaceTranscriptHistory(t *testing.T) {
 		return selected.item > 0
 	})
 	if history.historyTimeline.anchor.id != selected.id {
-		t.Fatal("clicking a time mark should bring its message to the top")
+		t.Fatal("clicking a date should bring its first message to the top")
+	}
+	clickMark(func(hit transcriptHistoryHit) bool {
+		selected = hit.target
+		return selected.item > 1 && selected.item < 24
+	})
+	if history.historyTimeline.anchor.id != selected.id {
+		t.Fatal("clicking a later time should jump to that message within the same day")
 	}
 	clickMark(func(hit transcriptHistoryHit) bool { return hit.target.item == historyOldest })
 	if history.historyTimeline.anchor.item != 1 {
@@ -105,7 +112,7 @@ func TestWorkspaceTranscriptHistory(t *testing.T) {
 	if history.scroll != previousScroll || history.historyTimeline.dayOffset != rail.maxOffset {
 		t.Fatal("scrolling on the date rail should reach the final date without moving the transcript")
 	}
-	firstVisibleID := history.items[history.historyDayItems()[rail.maxOffset]].ID
+	firstVisibleID := history.items[history.historyDayItems()[rail.maxOffset][0]].ID
 	clickMark(func(hit transcriptHistoryHit) bool { return hit.target.id == firstVisibleID })
 	if history.historyTimeline.anchor.id != firstVisibleID {
 		t.Fatal("a date revealed by scrolling should still jump to its first message")
@@ -137,7 +144,7 @@ func TestTranscriptTimelineSlideEasesInBothDirections(t *testing.T) {
 	}
 }
 
-func TestTranscriptTimelineUsesCompactLabelsAndDayColors(t *testing.T) {
+func TestTranscriptTimelineBalancesDaysAndUsesMessageDensity(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
 		t.Fatal(err)
@@ -151,11 +158,12 @@ func TestTranscriptTimelineUsesCompactLabelsAndDayColors(t *testing.T) {
 		{ID: "untimed", Type: "agentMessage", Text: "No clock"},
 		{ID: "a", Type: "agentMessage", Text: "Before midnight", at: start},
 		{ID: "b", Type: "agentMessage", Text: "After midnight", at: start.Add(3 * time.Minute)},
+		{ID: "same-minute", Type: "agentMessage", Text: "Same minute", at: start.Add(3*time.Minute + time.Second)},
 		{ID: "later", Type: "agentMessage", Text: "Later the same day", at: start.Add(2 * time.Hour)},
 	}}
 	days := c.historyDayItems()
-	if len(days) != 2 || days[0] != 1 || days[1] != 2 {
-		t.Fatalf("the date index should contain the first timed message of each day: %v", days)
+	if fmt.Sprint(days) != "[[1] [2 4]]" {
+		t.Fatalf("expected the first timed message in each candidate minute: %v", days)
 	}
 	columns := historyTimelineWidth(width, "12h", 2)
 	if columns != 8 || historyTimelineWidth(80, "12h", 2) != 10 || historyTimelineWidth(80, "24h", 2) != 7 {
@@ -165,6 +173,7 @@ func TestTranscriptTimelineUsesCompactLabelsAndDayColors(t *testing.T) {
 	c.drawHistoryTimeline(pane, 0, height, left, width, "12h", days, 2)
 	var colors []tcell.Color
 	var labels []string
+	var rows []int
 	for _, hit := range pane.historyHits {
 		if hit.target.item <= 0 {
 			continue
@@ -178,9 +187,15 @@ func TestTranscriptTimelineUsesCompactLabelsAndDayColors(t *testing.T) {
 			text = append(text, r)
 		}
 		labels = append(labels, string(text))
+		rows = append(rows, hit.y)
 	}
-	if fmt.Sprint(labels) != "[12/01 11:58p 12/02 12:01a]" || len(colors) != 4 || colors[0] != colors[1] || colors[2] != colors[3] || colors[0] == colors[2] {
-		t.Fatalf("expected compact date and time labels with alternating day colors: %v", labels)
+	if fmt.Sprint(labels) != "[12/01 11:58p 12/02 12:01a 1:58a]" || fmt.Sprint(rows) != "[1 3 6 7 10]" {
+		t.Fatalf("expected dates halfway apart and more time ticks on the busier day: rows %v, labels %v", rows, labels)
+	}
+	_, _, emptyRowStyle, _ := screen.GetContent(left, 5)
+	emptyRowColor, _, _ := emptyRowStyle.Decompose()
+	if colors[0] != colors[1] || colors[1] != emptyRowColor || colors[2] != colors[3] || colors[3] != colors[4] || colors[0] == colors[2] {
+		t.Fatal("the entire first date segment should have a different color from the second date segment")
 	}
 	pane.historyHits = nil
 	const denseHeight = 4

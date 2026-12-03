@@ -162,7 +162,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	transcriptBottom := bottom
 	history := &c.historyTimeline
 	appearance := c.chatAppearance()
-	var historyDays []int
+	var historyDays [][]int
 	var historyRows int
 	if pane != nil {
 		pane.transcriptBounds = paneBounds{x: pane.x + 2, y: pane.y + top, width: width - 4, height: bottom - top}

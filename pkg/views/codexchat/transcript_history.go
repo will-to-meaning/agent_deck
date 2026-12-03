@@ -105,23 +105,30 @@ type transcriptHistoryRail struct {
 	maxOffset int
 }
 
-func (c *chat) historyDayItems() []int {
-	var days []int
-	seen := make(map[time.Time]bool)
+func (c *chat) historyDayItems() [][]int {
+	var days [][]int
+	dayIndexes := make(map[time.Time]int)
 	for i, entry := range c.items {
 		if !hasTranscriptTime(entry) {
 			continue
 		}
 		day := localDayStart(entry.at)
-		if !seen[day] {
-			seen[day] = true
-			days = append(days, i)
+		index, exists := dayIndexes[day]
+		if !exists {
+			dayIndexes[day] = len(days)
+			days = append(days, []int{i})
+			continue
+		}
+		items := days[index]
+		previous := c.items[items[len(items)-1]].at
+		if !entry.at.Truncate(time.Minute).Equal(previous.Truncate(time.Minute)) {
+			days[index] = append(items, i)
 		}
 	}
 	return days
 }
 
-func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width int, clock string, days []int, rowsPerDay int) {
+func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width int, clock string, days [][]int, minRowsPerDay int) {
 	for y := top; y < bottom; y++ {
 		c.draw(left, y, 1, "│", borderStyle)
 	}
@@ -146,7 +153,7 @@ func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width in
 	}
 	button(bottom-1, "↓", local("End", "最新"), transcriptPosition{item: historyLatest}, baseStyle)
 	span := bottom - top - 2
-	count := min(len(days), span/rowsPerDay)
+	count := min(len(days), span/minRowsPerDay)
 	if count == 0 {
 		return
 	}
@@ -154,7 +161,7 @@ func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width in
 	maxOffset := len(days) - count
 	first := min(history.dayOffset, maxOffset)
 	history.dayOffset = first
-	if history.open && maxOffset > 0 && available >= historyTimelineWidth(width, clock, rowsPerDay)-2 {
+	if history.open && maxOffset > 0 && available >= historyTimelineWidth(width, clock, minRowsPerDay)-2 {
 		pane.historyRail = transcriptHistoryRail{
 			paneBounds: paneBounds{x: pane.x + left, y: pane.y + top + 1, width: width - left, height: span},
 			maxOffset:  maxOffset,
@@ -170,23 +177,36 @@ func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width in
 			c.draw(width-1, bottom-2, 1, arrow, chartDim)
 		}
 	}
-	current := sort.Search(len(days), func(i int) bool { return days[i] >= history.focusItem }) - 1
-	for i, index := range days[first : first+count] {
-		y := top + 1 + rowsPerDay*i
+	current := sort.Search(len(days), func(i int) bool { return days[i][0] >= history.focusItem }) - 1
+	for i, items := range days[first : first+count] {
+		start := top + 1 + span*i/count
+		end := top + 1 + span*(i+1)/count
 		style := baseStyle.Foreground(inkColor(timeAxisDayColor(first + i)))
-		glyph := "╞"
-		if first+i == current {
-			glyph, style = "◆", style.Bold(true)
+		for y := start; y < end; y++ {
+			c.draw(left, y, 1, "│", style)
 		}
-		entry := c.items[index]
-		target := transcriptPosition{item: index + 1, id: entry.ID}
+		glyph, dateStyle := "╞", style
+		if first+i == current {
+			glyph, dateStyle = "◆", style.Bold(true)
+		}
+		entry := c.items[items[0]]
+		target := transcriptPosition{item: items[0] + 1, id: entry.ID}
 		date := entry.at.Local().Format(timeAxisDayFormat)
-		clockLabel := historyTimeLabel(entry.at, clock, width)
-		if rowsPerDay == 1 {
-			button(y, glyph, date+" "+clockLabel, target, style)
-		} else {
-			button(y, glyph, date, target, style)
-			button(y+1, "│", clockLabel, target, style)
+		timeRows := end - start - 1
+		if timeRows == 0 {
+			button(start, glyph, date+" "+historyTimeLabel(entry.at, clock, width), target, dateStyle)
+			continue
+		}
+		button(start, glyph, date, target, dateStyle)
+		ticks := min(timeRows, len(items))
+		for tick := range ticks {
+			y, index := start+1+(timeRows-1)/2, items[0]
+			if ticks > 1 {
+				y = start + 1 + tick*(timeRows-1)/(ticks-1)
+				index = items[tick*(len(items)-1)/(ticks-1)]
+			}
+			entry := c.items[index]
+			button(y, "├", historyTimeLabel(entry.at, clock, width), transcriptPosition{item: index + 1, id: entry.ID}, style)
 		}
 	}
 }
