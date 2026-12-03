@@ -71,6 +71,94 @@ func TestWorkspaceSelectsPartialTextWithoutBubbleBorders(t *testing.T) {
 	}
 }
 
+func TestRightClickDraftOffersCopyAndPaste(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(100, 26)
+	active := &chat{draft: []rune("first\nlast"), cursor: 6}
+	inactive := &chat{draft: []rune("other")}
+	v := &workspaceView{screen: screen, workspace: &workspace{tabs: []*chat{active, inactive}, split: true, motionOff: true}}
+	defer v.stopFrame()
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	b := v.paneHits[0].draft
+	x, y := b.x+b.width-1, b.y+b.height-1
+	for _, buttons := range []tcell.ButtonMask{tcell.ButtonSecondary, tcell.ButtonNone} {
+		if err := v.HandleEvent(tcell.NewEventMouse(x, y, buttons, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	menu := v.selection.menu()
+	if v.tabMenu != nil || menu.items[0].action != transcriptCopy || !menu.items[0].enabled ||
+		menu.items[1].action != transcriptPaste || !menu.items[1].enabled || v.selection.text != "first\nlast" {
+		t.Fatalf("right-clicking blank input padding should open the draft menu, got %+v", menu)
+	}
+	paste := menu.items[1]
+	v.handleTranscriptMouse(tcell.NewEventMouse(paste.x, paste.y, tcell.ButtonPrimary, 0))
+	if action := v.handleTranscriptMouse(tcell.NewEventMouse(paste.x, paste.y, tcell.ButtonNone, 0)); action != transcriptPaste {
+		t.Fatal("clicking the Paste row should dispatch the paste action")
+	}
+	// Use the terminal clipboard event to verify insertion without changing the system clipboard.
+	v.clipboardPaste = v.pasteDestination()
+	v.clipboardDeadline = time.Now().Add(time.Second)
+	if err := v.HandleEvent(tcell.NewEventClipboard([]byte("粘贴\r\n"))); err != nil {
+		t.Fatal(err)
+	}
+	if string(active.draft) != "first\n粘贴\nlast" || active.cursor != 9 || string(inactive.draft) != "other" {
+		t.Fatalf("paste should insert at the active draft's cursor, got %q at %d", string(active.draft), active.cursor)
+	}
+}
+
+func TestDraftDragCopiesOnlyTheSelectedSourceText(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(80, 26)
+	const draft = "a汉\t字\nsecond line"
+	c := &chat{draft: []rune(draft)}
+	v := &workspaceView{screen: screen, workspace: &workspace{tabs: []*chat{c}, motionOff: true}}
+	defer v.stopFrame()
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	rows := v.paneHits[0].draftRows
+	first, second := rows[0], rows[1]
+	for _, event := range []*tcell.EventMouse{
+		tcell.NewEventMouse(second.x+2, second.y, tcell.ButtonPrimary, 0),
+		tcell.NewEventMouse(first.x+2, first.y, tcell.ButtonPrimary, 0),
+		tcell.NewEventMouse(first.x+2, first.y, tcell.ButtonNone, 0),
+	} {
+		if err := v.HandleEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const selected = "汉\t字\nsec"
+	if v.selection.text != selected || v.selection.menu().bounds.width != 0 {
+		t.Fatalf("expected a selection spanning the tab and newline, got %q", v.selection.text)
+	}
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	glyph, _, style, _ := screen.GetContent(first.x+1, first.y)
+	if _, _, attrs := style.Decompose(); glyph != '汉' || attrs&tcell.AttrReverse == 0 {
+		t.Fatal("the selected wide glyph should be highlighted")
+	}
+	b := v.paneHits[0].draft
+	if err := v.HandleEvent(tcell.NewEventMouse(b.x+b.width-1, second.y, tcell.ButtonSecondary, 0)); err != nil {
+		t.Fatal(err)
+	}
+	menu := v.selection.menu()
+	if menu.items[0].action != transcriptCopy || !menu.items[0].enabled || v.selection.text != selected || string(c.draft) != draft {
+		t.Fatalf("the draft menu's Copy should use the selection and leave the draft intact, got %q", v.selection.text)
+	}
+}
+
 func TestRightClickBubblePaddingAttachesMessageIDWithoutChangingDraft(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {

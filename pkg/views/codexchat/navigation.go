@@ -17,6 +17,19 @@ type workspaceTabHit struct {
 type workspacePaneHit struct {
 	pane *chat
 	paneBounds
+	draft     paneBounds
+	draftRows []draftHitRow
+}
+
+func (v *workspaceView) draftHitAt(point transcriptPoint) *workspacePaneHit {
+	for i := range v.paneHits {
+		hit := &v.paneHits[i]
+		b := hit.draft
+		if v.paneFocused(hit.pane) && point.x >= b.x && point.x < b.x+b.width && point.y >= b.y && point.y < b.y+b.height {
+			return hit
+		}
+	}
+	return nil
 }
 
 func (v *workspaceView) tabAt(x, y int) *chat {
@@ -73,10 +86,16 @@ func (v *workspaceView) handleContextMouse(event *tcell.EventMouse) bool {
 	pane := v.tabAt(x, y)
 	if pane == nil {
 		pane = v.paneAt(x, y)
-		if v.paneFocused(pane) && v.transcriptRowAt(point, true) != nil {
-			v.transcriptFlight = transcriptFlight{}
-			v.openTranscriptMenuAt(point)
-			return true
+		if v.paneFocused(pane) {
+			if hit := v.draftHitAt(point); hit != nil {
+				v.openDraftMenuAt(point, *hit)
+				return true
+			}
+			if v.transcriptRowAt(point, true) != nil {
+				v.transcriptFlight = transcriptFlight{}
+				v.openTranscriptMenuAt(point)
+				return true
+			}
 		}
 	}
 	v.clearMouseSelection()

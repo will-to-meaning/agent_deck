@@ -152,7 +152,6 @@ func (v *workspaceView) Render() error {
 		framed := entry.framed
 		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing, chatAppearance: appearance}
 		if !entry.reveal {
-			v.paneHits = append(v.paneHits, workspacePaneHit{pane: c, paneBounds: bounds})
 			pane.addTranscriptRow = func(x, y int, row transcriptRow, message *transcriptMessage) {
 				hitX, hitWidth := x, textwidth.StringWidth(row.text)
 				if row.bubble != nil {
@@ -204,6 +203,9 @@ func (v *workspaceView) Render() error {
 			c.renderSidebarPreview(content.width, content.height)
 		} else {
 			c.render()
+		}
+		if !entry.reveal {
+			v.paneHits = append(v.paneHits, workspacePaneHit{pane: c, paneBounds: bounds, draft: pane.draftBounds, draftRows: pane.draftRows})
 		}
 		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating
 		c.screen = nil
@@ -479,6 +481,8 @@ type paneScreen struct {
 	tokenDotsAnimating  bool
 	statusPhase         time.Duration
 	chatAppearance      map[string]string
+	draftBounds         paneBounds
+	draftRows           []draftHitRow
 	addTranscriptRow    func(x, y int, row transcriptRow, message *transcriptMessage)
 	addReferenceClose   func(x, y, width int)
 }

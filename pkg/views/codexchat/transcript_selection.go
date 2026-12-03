@@ -33,6 +33,7 @@ const (
 	transcriptNoAction transcriptAction = iota
 	transcriptCopy
 	transcriptFollowUp
+	transcriptPaste
 )
 
 type transcriptSelection struct {
@@ -45,6 +46,8 @@ type transcriptSelection struct {
 	message       *transcriptMessage
 	glyphs        []transcriptGlyph
 	pressed       transcriptAction
+	draft         bool
+	draftMenu     bool
 }
 
 func (s transcriptSelection) limits() (transcriptPoint, transcriptPoint) {
@@ -69,11 +72,19 @@ type transcriptMenu struct {
 
 func (s transcriptSelection) menu() transcriptMenu {
 	const height = 5
-	copyLabel, followUpLabel := local("Copy", "复制"), local("Follow up", "追问")
-	width := 4 + max(textwidth.StringWidth(copyLabel), textwidth.StringWidth(followUpLabel))
 	p := s.bounds
 	hasReference := s.message != nil && s.message.id != ""
-	if s.held || s.text == "" && !hasReference || p.width < width || p.height < height {
+	if s.held || s.draft && !s.draftMenu || s.text == "" && !hasReference && !s.draft {
+		return transcriptMenu{}
+	}
+	copyLabel := local("Copy", "复制")
+	second := transcriptMenuItem{action: transcriptFollowUp, label: local("Follow up", "追问"), enabled: hasReference}
+	if s.draft {
+		copyLabel = local("Copy", "拷贝")
+		second = transcriptMenuItem{action: transcriptPaste, label: local("Paste", "粘贴"), enabled: true}
+	}
+	width := 4 + max(textwidth.StringWidth(copyLabel), textwidth.StringWidth(second.label))
+	if p.width < width || p.height < height {
 		return transcriptMenu{}
 	}
 	x := min(max(s.menuAt.x, p.x), p.x+p.width-width)
@@ -82,11 +93,12 @@ func (s transcriptSelection) menu() transcriptMenu {
 		y = s.menuAt.y - height
 	}
 	y = min(max(y, p.y), p.y+p.height-height)
+	second.x, second.y = x+2, y+3
 	return transcriptMenu{
 		bounds: paneBounds{x: x, y: y, width: width, height: height},
 		items: [2]transcriptMenuItem{
 			{action: transcriptCopy, label: copyLabel, x: x + 2, y: y + 1, enabled: s.text != ""},
-			{action: transcriptFollowUp, label: followUpLabel, x: x + 2, y: y + 3, enabled: hasReference},
+			second,
 		},
 	}
 }
@@ -177,6 +189,10 @@ func (v *workspaceView) handleTranscriptMouse(event *tcell.EventMouse) transcrip
 		if v.clearReferenceAt(x, y) {
 			return transcriptNoAction
 		}
+		if hit := v.draftHitAt(point); hit != nil && len(hit.draftRows) > 0 {
+			*s = transcriptSelection{pane: hit.pane, bounds: hit.paneBounds, start: point, end: point, held: true, draft: true}
+			return transcriptNoAction
+		}
 		if row := v.transcriptRowAt(point, false); row != nil {
 			*s = transcriptSelection{pane: row.pane, bounds: row.bounds, start: point, end: point, held: true, message: row.message}
 		}
@@ -205,6 +221,12 @@ func (v *workspaceView) handleTranscriptMouse(event *tcell.EventMouse) transcrip
 	}
 	s.menuAt = point
 	s.text = v.visitTranscriptSelection(nil)
+	if s.draft {
+		if s.text == "" {
+			*s = transcriptSelection{}
+		}
+		return transcriptNoAction
+	}
 	s.glyphs = v.transcriptCopyGlyphs()
 	v.startTranscriptMenuAssembly()
 	v.message = local("Ctrl+C Copy selected text · Esc Clear selection", "Ctrl+C 复制所选文字 · Esc 取消选择")
@@ -259,7 +281,28 @@ func (v *workspaceView) runTranscriptAction(action transcriptAction, x, y int) {
 		}
 	case transcriptFollowUp:
 		v.quoteTranscriptSelection()
+	case transcriptPaste:
+		pane := v.selection.pane
+		v.clearMouseSelection()
+		if paste := v.pasteDestination(); paste.target == pane && paste.target != nil && paste.formID == "" {
+			v.pasteFromClipboard(paste)
+		}
 	}
+}
+
+func (v *workspaceView) openDraftMenuAt(point transcriptPoint, hit workspacePaneHit) {
+	s := v.selection
+	v.clearMouseSelection()
+	if !s.draft || s.pane != hit.pane || !s.dragged || s.text == "" {
+		hit.pane.mu.Lock()
+		text := string(hit.pane.draft)
+		hit.pane.mu.Unlock()
+		s = transcriptSelection{pane: hit.pane, bounds: hit.paneBounds, text: text, draft: true}
+	}
+	s.menuAt, s.pressed, s.draftMenu = point, transcriptNoAction, true
+	v.selection = s
+	v.selection.glyphs = v.transcriptCopyGlyphs()
+	v.startTranscriptMenuAssembly()
 }
 
 func (v *workspaceView) quoteTranscriptSelection() {
@@ -290,6 +333,9 @@ func (v *workspaceView) visitTranscriptSelection(highlight func(x, y int, glyph 
 	s := v.selection
 	if !s.dragged {
 		return ""
+	}
+	if s.draft {
+		return v.visitDraftSelection(highlight)
 	}
 	start, end := s.limits()
 	var selected strings.Builder

@@ -391,6 +391,8 @@ type workspaceView struct {
 	closingAll          bool
 	closingWindow       <-chan struct{}
 	paste               *draftPaste
+	clipboardPaste      *draftPaste
+	clipboardDeadline   time.Time
 	bufferedDraft       *draftPaste
 	draftDeadline       time.Time
 	draftTimer          *time.Timer
@@ -482,6 +484,7 @@ func (v *workspaceView) Cleanup() error {
 	v.referenceCloseHits = nil
 	v.selection = transcriptSelection{}
 	v.transcriptFlight = transcriptFlight{}
+	v.clipboardPaste = nil
 	v.screen.HideCursor()
 	return nil
 }
@@ -502,6 +505,8 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		if !v.tokenDetails && v.restoring == nil {
 			v.handleDraftPaste(event)
 		}
+	case *tcell.EventClipboard:
+		v.handleDraftClipboard(event)
 	case *tcell.EventInterrupt:
 		if held, ok := event.Data().(ctrlHoldEvent); ok && held.watch == v.stopCtrlWatch {
 
@@ -563,6 +568,10 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		if v.closingAll || v.restoring != nil {
 			return nil
 		}
+		if v.selection.draft && event.Key() == tcell.KeyEscape {
+			v.clearMouseSelection()
+			return nil
+		}
 		if v.selection.dragged || v.selection.text != "" {
 			switch event.Key() {
 			case tcell.KeyCtrlC:
@@ -595,7 +604,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		v.rawCRAt = time.Time{}
 		if hasNativeClipboard && event.Key() == tcell.KeyCtrlV {
 			if paste := v.pasteDestination(); paste.target != nil {
-				paste.insert(nativeClipboardText())
+				v.pasteFromClipboard(paste)
 				return nil
 			}
 		}

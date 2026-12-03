@@ -106,6 +106,9 @@ func (p *draftPaste) handleKey(event *tcell.EventKey) {
 
 func (v *workspaceView) handleDraftPaste(event *tcell.EventPaste) {
 	if event.Start() {
+		if v.selection.draft {
+			v.clearMouseSelection()
+		}
 		v.flushBufferedDraft()
 		v.rawCRAt = time.Time{}
 		v.paste = v.pasteDestination()
@@ -133,6 +136,27 @@ func (v *workspaceView) pasteDestination() *draftPaste {
 		p.target, p.formID = target, form.id
 	}
 	return p
+}
+
+func (v *workspaceView) pasteFromClipboard(p *draftPaste) {
+	if hasNativeClipboard {
+		p.insert(nativeClipboardText())
+		return
+	}
+	v.clipboardPaste = p
+	v.clipboardDeadline = time.Now().Add(time.Second)
+	v.screen.GetClipboard()
+}
+
+func (v *workspaceView) handleDraftClipboard(event *tcell.EventClipboard) {
+	p := v.clipboardPaste
+	v.clipboardPaste = nil
+	if p == nil || event.When().After(v.clipboardDeadline) || v.tokenDetails || v.restoring != nil {
+		return
+	}
+	if current := v.pasteDestination(); current.target == p.target && current.formID == p.formID {
+		p.insert(string(event.Data()))
+	}
 }
 
 func (p *draftPaste) insert(text string) {
@@ -254,7 +278,7 @@ func (c *chat) renderCompactDraft(width, y int) {
 	for tailStart > max(0, len(draft)-2*width) && draft[tailStart-1] != '\n' {
 		tailStart--
 	}
-	c.renderInput(width, y, 3, []draftLine{{0, firstEnd}, {}, {tailStart, len(draft)}}, 2)
+	c.renderInput(width, y, 3, []draftLine{{0, firstEnd}, {firstEnd, firstEnd}, {tailStart, len(draft)}}, 2)
 	summary := fmt.Sprintf(local("… %d characters · ← Edit", "… 共 %d 字符 · ← 编辑"), len(draft))
 	style := chartDim
 	if transfer != nil {
@@ -268,7 +292,13 @@ func (c *chat) renderInput(width, y, rows int, lines []draftLine, cursorRow int)
 	available := width - 7
 	first := min(max(cursorRow-rows+1, 0), len(lines)-rows)
 	bg := ink.Surface
-	if pane, ok := c.screen.(*paneScreen); !ok || pane.focused {
+	pane, _ := c.screen.(*paneScreen)
+	if pane != nil {
+		pane.draftBounds = paneBounds{x: pane.x + 1, y: pane.y + y, width: width - 2, height: rows}
+		if pane.focused {
+			bg = ink.Raised
+		}
+	} else {
 		bg = ink.Raised
 	}
 	style := baseStyle.Background(inkColor(bg))
@@ -299,7 +329,16 @@ func (c *chat) renderInput(width, y, rows int, lines []draftLine, cursorRow int)
 		}
 		text := draft[start:min(line.end, start+2*available)]
 		if transfer == nil {
-			c.draw(5, y+i, available, displayDraft(text), style)
+			displayed := displayDraft(text)
+			shown := textwidth.Truncate(displayed, available)
+			textwidth.Draw(c.screen, 5, y+i, shown, style)
+			if pane != nil && pane.focused {
+				cells := textwidth.StringWidth(shown)
+				if shown != displayed {
+					cells -= len("...")
+				}
+				pane.draftRows = append(pane.draftRows, newDraftHitRow(pane.x+5, pane.y+y+i, start, cells, text))
+			}
 		} else {
 			offset := len(string(draft[:start]))
 			c.drawDraftTransfer(5, y+i, available, string(text), offset, style, transfer, now, true)
