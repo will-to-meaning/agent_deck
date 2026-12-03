@@ -337,7 +337,8 @@ func (v *workspaceView) renderWorkspaceFooter(width, y int, footer string, now t
 	paintRow(v.screen, 0, y, width, chrome)
 	clock := now.Format("15:04:05")
 	clockX := width - 2 - len(clock)
-	textwidth.Draw(v.screen, 2, y, textwidth.Truncate(footer, clockX-4), chrome)
+	x := v.renderQuotaBar(2, y, clockX-2, now, chrome)
+	textwidth.Draw(v.screen, x, y, textwidth.Truncate(footer, max(0, clockX-x-2)), chrome)
 	textwidth.Draw(v.screen, clockX, y, clock, chrome.Foreground(inkColor(ink.Muted)))
 }
 

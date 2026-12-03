@@ -374,6 +374,7 @@ type workspaceView struct {
 	frameTimer          *time.Timer
 	statusAnimating     bool
 	transcriptAnimating bool
+	quotaBar            workspaceQuotaBar
 	fanClosedAt         time.Time
 	fanClosedSelection  int
 	stopCtrlWatch       chan struct{}
@@ -511,6 +512,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			w.wakeMu.Lock()
 			w.queued = false
 			w.wakeMu.Unlock()
+			v.updateWorkspaceQuota(time.Now())
 			active, overview := w.active, w.overview
 			for i, c := range w.tabs {
 				c.mu.Lock()

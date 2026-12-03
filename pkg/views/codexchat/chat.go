@@ -96,6 +96,9 @@ type chat struct {
 	codexHistory        []core.SessionMessage
 	codexPlayback       map[string]*codexPlayback
 	codexResponding     bool
+	quota               codexQuota
+	quotaRequest        string
+	nextQuotaRead       time.Time
 	requests            map[string]string
 	nextID              int
 	prompts             []sessionPrompt
@@ -174,6 +177,13 @@ func (c *chat) response(msg rpcMessage) {
 	id := string(msg.ID)
 	method := c.requests[id]
 	delete(c.requests, id)
+	if method == codexQuotaMethod {
+		c.quotaRequest = ""
+		if msg.Error == nil {
+			c.readCodexQuota(msg.Result, time.Now())
+		}
+		return
+	}
 	if msg.Error != nil {
 		c.discardPendingUserMessage(id)
 	}

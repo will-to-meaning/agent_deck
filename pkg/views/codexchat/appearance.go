@@ -63,7 +63,7 @@ func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 		delay = 16 * time.Millisecond
 	case v.workspace.motionOff:
 		// Only refresh the clock when animations are disabled.
-	case v.transcriptAnimating || v.transcriptFlight.active(now) || v.tabMenu != nil && v.tabMenu.flight.active(now):
+	case v.transcriptAnimating || v.quotaBar.animating(now) || v.transcriptFlight.active(now) || v.tabMenu != nil && v.tabMenu.flight.active(now):
 		delay = 16 * time.Millisecond
 	case v.ctrlHintReady && len(v.workspace.tabs) > 1 && v.menu.kind == menuNone && !v.closingAll:
 		delay = 40 * time.Millisecond
