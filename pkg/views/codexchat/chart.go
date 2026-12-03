@@ -69,7 +69,11 @@ func (h tokenHistory) buckets(columns int, now time.Time) ([]tokenBucket, time.T
 	return result, start, step
 }
 
-const chartLeft = 16
+const (
+	chartScaleWidth = 7
+	chartLeft       = chartScaleWidth + 2
+	chartRightInset = chartScaleWidth + 2
+)
 
 var (
 	totalColor  = tcell.ColorLightYellow
@@ -78,7 +82,7 @@ var (
 	chartDim    = baseStyle.Foreground(inkColor(ink.Muted))
 )
 
-func tokenChartFits(rows, width int) bool { return rows >= 2 && width-chartLeft-2 >= 16 }
+func tokenChartFits(rows, width int) bool { return rows >= 2 && width-chartLeft-chartRightInset >= 16 }
 
 func (c *chat) hasTokenUsage() bool {
 	if len(c.chart.samples) == 0 {
@@ -89,15 +93,16 @@ func (c *chat) hasTokenUsage() bool {
 }
 
 // drawTokenChart overlays session totals on per-bucket bars using two scales.
-func (c *chat) drawTokenChart(y, rows, width int, expanded bool) int {
-	plotWidth := width - chartLeft - 2
+func (c *chat) drawTokenChart(y, rows, width int, expanded, showDots bool) int {
+	rightAxis := width - chartRightInset
+	plotWidth := rightAxis - chartLeft
 	expanded = expanded && tokenChartFits(rows, width)
 	heading := local("▾ TOKENS [F3]", "▾ Token 用量 [F3]")
 	if !expanded {
 		heading = local("▸ TOKENS [F3]", "▸ Token 用量 [F3]")
 	}
-	c.draw(2, y, width-4, heading, chartDim.Bold(true))
 	if !c.hasTokenUsage() {
+		c.draw(2, y, width-4, heading, chartDim.Bold(true))
 		x := 4 + textwidth.StringWidth(heading)
 		c.draw(x, y, width-x-2, local("Waiting for usage…", "等待用量…"), chartDim)
 		return y + 1
@@ -105,26 +110,25 @@ func (c *chat) drawTokenChart(y, rows, width int, expanded bool) int {
 	last := c.chart.samples[len(c.chart.samples)-1]
 	total := last.Input + last.Output
 	if !expanded {
-		x := 4 + textwidth.StringWidth(heading)
-		c.draw(x, y, width-x-2, local("◆ Total ", "◆ 累计 ")+compactTokens(total), baseStyle.Foreground(totalColor))
+		c.drawTokenTotals(y, width, heading, last)
+		if showDots {
+			c.drawTokenDots(y+1, width, last)
+			return y + 2
+		}
 		return y + 1
 	}
-	legend := []struct {
-		text  string
-		color tcell.Color
-	}{
-		{local("◆ Total ", "◆ 累计 ") + compactTokens(total), totalColor},
-		{local("■ Input ", "■ 输入 ") + compactTokens(last.Input), inputColor},
-		{local("■ Output ", "■ 输出 ") + compactTokens(last.Output), outputColor},
+	c.drawTokenTotals(y+1, width, "", last)
+	end := time.Now()
+	if last.At.After(end) {
+		end = last.At
 	}
-	legendX := 2
-	for _, label := range legend {
-		c.draw(legendX, y+1, width-legendX-2, label.text, baseStyle.Foreground(label.color))
-		legendX += textwidth.StringWidth(label.text) + 2
-	}
-	data, start, step := c.chart.buckets(max(plotWidth/2, 2), time.Now())
+	data, start, step := c.chart.buckets(max(plotWidth/2, 2), end)
 	c.draw(2, y, width-4, heading+fmt.Sprintf(local("  ·  %s / bar", "  ·  每柱 %s"), step), chartDim.Bold(true))
 	plotY := y + 3
+	if showDots {
+		c.drawTokenDots(y+2, width, last)
+		plotY++
+	}
 	axisY := plotY + rows
 	var peak int64
 	for _, bucket := range data {
@@ -132,22 +136,27 @@ func (c *chat) drawTokenChart(y, rows, width int, expanded bool) int {
 	}
 	totalStyle := baseStyle.Foreground(totalColor)
 	barScaleStyle := baseStyle.Foreground(inputColor)
-	c.draw(1, plotY-1, 7, local("Total", "累计"), totalStyle)
-	c.draw(8, plotY-1, 7, local("Bar", "单柱"), barScaleStyle)
-	for _, tick := range []struct {
+	for _, label := range []struct {
 		y          int
-		total, bar int64
-	}{{plotY, total, peak}, {axisY, 0, 0}} {
-		c.draw(1, tick.y, 7, compactTokens(tick.total), totalStyle)
-		c.draw(8, tick.y, 7, compactTokens(tick.bar), barScaleStyle)
+		total, bar string
+	}{
+		{plotY - 1, local("Total", "累计"), local("Bar", "单柱")},
+		{plotY, compactTokens(total), compactTokens(peak)},
+		{axisY, "0", "0"},
+	} {
+		columns := min(chartScaleWidth, textwidth.StringWidth(label.total))
+		c.draw(chartLeft-1-columns, label.y, columns, label.total, totalStyle)
+		c.draw(rightAxis+1, label.y, chartScaleWidth, label.bar, barScaleStyle)
 	}
 	for row := 0; row < rows; row++ {
-		c.screen.SetContent(chartLeft-1, plotY+row, '│', nil, borderStyle)
+		c.screen.SetContent(chartLeft-1, plotY+row, '│', nil, totalStyle)
+		c.screen.SetContent(rightAxis, plotY+row, '│', nil, barScaleStyle)
 		if row == 0 || (rows >= 4 && row == rows/2) {
 			c.draw(chartLeft, plotY+row, plotWidth, strings.Repeat("┄", plotWidth), borderStyle)
 		}
 	}
-	c.draw(chartLeft-1, axisY, plotWidth+1, "└"+strings.Repeat("─", plotWidth), borderStyle)
+	c.screen.SetContent(chartLeft-1, axisY, '┕', nil, totalStyle)
+	c.screen.SetContent(rightAxis, axisY, '┙', nil, barScaleStyle)
 	plot := make([][]rune, rows)
 	for row := range plot {
 		plot[row] = make([]rune, plotWidth)
@@ -192,25 +201,7 @@ func (c *chat) drawTokenChart(y, rows, width int, expanded bool) int {
 			c.screen.SetContent(x, y, '⠀'+dots, nil, lineStyle)
 		}
 	}
-	previousLabel := chartLeft - 1
-	for i := 0; i < 3; i++ {
-		bucket := i * (len(data) - 1) / 2
-		if i > 0 && bucket == (i-1)*(len(data)-1)/2 {
-			continue
-		}
-		label := start.Add(time.Duration(bucket) * step).Local().Format("15:04:05")
-		if step*time.Duration(len(data)) >= 24*time.Hour {
-			label = start.Add(time.Duration(bucket) * step).Local().Format("01/02 15:04")
-		}
-		left := bucket * plotWidth / len(data)
-		right := (bucket + 1) * plotWidth / len(data)
-		x := chartLeft + min(max((left+right-len(label))/2, 0), plotWidth-len(label))
-		if x <= previousLabel || (i == 1 && plotWidth < 3*(len(label)+1)) {
-			continue
-		}
-		c.draw(x, axisY+1, width-x-2, label, chartDim)
-		previousLabel = x + len(label)
-	}
+	c.drawTokenTimeAxis(axisY, plotWidth, data, start, end, step)
 	c.draw(1, axisY+1, chartLeft-2, local("Time", "时间"), chartDim)
 	return axisY + 2
 }

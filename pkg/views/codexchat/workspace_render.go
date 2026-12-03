@@ -205,6 +205,7 @@ func (v *workspaceView) Render() error {
 		} else {
 			c.render()
 		}
+		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating
 		c.screen = nil
 		c.mu.Unlock()
 		if entry.reveal {
@@ -304,7 +305,7 @@ func (v *workspaceView) renderTokenDetails(area paneBounds, c *chat) {
 	defer func() { c.screen = nil }()
 	title := local("Token details · ", "Token 详情 · ") + filepath.Base(c.project)
 	c.draw(2, 1, area.width-4, title, focusStyle)
-	c.drawTokenChart(3, min(12, area.height-8), area.width, true)
+	c.drawTokenChart(3, min(12, area.height-8), area.width, true, false)
 	if !c.hasTokenUsage() {
 		c.draw(2, 5, area.width-4, local("Usage appears after the agent reports it.", "Agent 上报用量后会显示图表。"), chartDim)
 	}
@@ -475,6 +476,7 @@ type paneScreen struct {
 	focusElapsed        time.Duration
 	statusFrameAt       time.Time
 	transcriptFrameAt   time.Time
+	tokenDotsAnimating  bool
 	statusPhase         time.Duration
 	chatAppearance      map[string]string
 	addTranscriptRow    func(x, y int, row transcriptRow, message *transcriptMessage)

@@ -32,7 +32,17 @@ func (c *chat) render() {
 	}
 	y := 3
 	if y < transcriptBottom {
-		y = c.drawTokenChart(y, c.tokenChartRows(height, transcriptBottom+1), width, !c.chartCollapsed)
+		showDots := c.tokenDotsFit(transcriptBottom)
+		rows := c.tokenChartRows(height, transcriptBottom+1)
+		expanded := !c.chartCollapsed && tokenChartFits(rows, width)
+		if expanded && showDots {
+			withDots := c.tokenChartRows(height, transcriptBottom)
+			showDots = tokenChartFits(withDots, width)
+			if showDots {
+				rows = withDots
+			}
+		}
+		y = c.drawTokenChart(y, rows, width, expanded, showDots)
 	}
 	if c.notice != "" && y < transcriptBottom {
 		c.draw(2, y, width-4, cleanLine(c.notice), baseStyle.Foreground(inkColor(ink.Warning)))
@@ -69,6 +79,13 @@ func (c *chat) render() {
 		}
 	}
 	c.draw(2, height-1, width-4, hint+local(" · PgUp/Dn Scroll", " · PgUp/Dn 滚动"), chartDim)
+}
+
+func (c *chat) tokenDotsFit(transcriptBottom int) bool {
+	if c.reservesThinkingLine() {
+		transcriptBottom--
+	}
+	return transcriptBottom >= 7 && c.hasTokenUsage()
 }
 
 func (c *chat) tokenChartRows(height, inputTop int) int {

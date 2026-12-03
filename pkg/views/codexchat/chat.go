@@ -91,6 +91,7 @@ type chat struct {
 	revealTool          bool
 	chartCollapsed      bool
 	chart               tokenHistory
+	tokenDots           tokenDotMeter
 	items               []item
 	itemIndex           map[string]int
 	codexHistory        []core.SessionMessage
