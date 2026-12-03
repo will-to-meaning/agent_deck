@@ -1,13 +1,36 @@
 package codexchat
 
 import (
+	"math"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
+	visual "github.com/will-to-meaning/terminal_visuals"
 )
+
+const tokenChartSweepDuration = 500 * time.Millisecond
+
+type tokenChartSweep struct {
+	started time.Time
+	from    float64
+}
+
+func (s tokenChartSweep) phase(now time.Time, collapsed bool) float64 {
+	if s.started.IsZero() || now.IsZero() {
+		if collapsed {
+			return 0
+		}
+		return 1
+	}
+	travel := max(0, float64(now.Sub(s.started))/float64(tokenChartSweepDuration))
+	if collapsed {
+		return max(0, s.from-travel)
+	}
+	return min(1, s.from+travel)
+}
 
 func (c *chat) render() {
 	width, height := c.screen.Size()
@@ -33,8 +56,18 @@ func (c *chat) render() {
 	y := 3
 	if y < transcriptBottom {
 		showDots := c.tokenDotsFit(transcriptBottom)
+		closedEnd := y + 1
+		if showDots {
+			closedEnd++
+		}
+		pane, _ := c.screen.(*paneScreen)
+		var now time.Time
+		if pane != nil {
+			now = pane.transcriptFrameAt
+		}
+		phase := c.chartSweep.phase(now, c.chartCollapsed)
 		rows := c.tokenChartRows(height, transcriptBottom+1)
-		expanded := !c.chartCollapsed && tokenChartFits(rows, width)
+		expanded := phase > 0 && tokenChartFits(rows, width)
 		if expanded && showDots {
 			withDots := c.tokenChartRows(height, transcriptBottom)
 			showDots = tokenChartFits(withDots, width)
@@ -43,6 +76,18 @@ func (c *chat) render() {
 			}
 		}
 		y = c.drawTokenChart(y, rows, width, expanded, showDots)
+		if !c.chartSweep.started.IsZero() {
+			if now.IsZero() || (c.chartCollapsed && phase == 0) || (!c.chartCollapsed && phase == 1) {
+				c.chartSweep = tokenChartSweep{}
+			} else {
+				pane.chartSweeping = true
+				visibleEnd := closedEnd + int(math.Round(float64(y-closedEnd)*visual.EaseInOutCubic(phase)))
+				for row := visibleEnd; row < y; row++ {
+					paintRow(c.screen, 0, row, width, baseStyle)
+				}
+				y = visibleEnd
+			}
+		}
 	}
 	if c.notice != "" && y < transcriptBottom {
 		c.draw(2, y, width-4, cleanLine(c.notice), baseStyle.Foreground(inkColor(ink.Warning)))

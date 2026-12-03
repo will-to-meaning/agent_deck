@@ -754,7 +754,13 @@ func (v *workspaceView) toggleTokenChart(index int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if v.canExpandPaneTokenChart(c, index) {
+		now := time.Now()
+		phase := c.chartSweep.phase(now, c.chartCollapsed)
 		c.chartCollapsed = !c.chartCollapsed
+		c.chartSweep = tokenChartSweep{}
+		if !w.motionOff {
+			c.chartSweep = tokenChartSweep{started: now, from: phase}
+		}
 		return
 	}
 	v.tokenDetails = true

@@ -90,6 +90,7 @@ type chat struct {
 	autoApprove         bool
 	revealTool          bool
 	chartCollapsed      bool
+	chartSweep          tokenChartSweep
 	chart               tokenHistory
 	tokenDots           tokenDotMeter
 	items               []item

@@ -207,7 +207,7 @@ func (v *workspaceView) Render() error {
 		if !entry.reveal {
 			v.paneHits = append(v.paneHits, workspacePaneHit{pane: c, paneBounds: bounds, draft: pane.draftBounds, draftRows: pane.draftRows})
 		}
-		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating
+		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating || pane.chartSweeping
 		c.screen = nil
 		c.mu.Unlock()
 		if entry.reveal {
@@ -479,6 +479,7 @@ type paneScreen struct {
 	statusFrameAt       time.Time
 	transcriptFrameAt   time.Time
 	tokenDotsAnimating  bool
+	chartSweeping       bool
 	statusPhase         time.Duration
 	chatAppearance      map[string]string
 	draftBounds         paneBounds

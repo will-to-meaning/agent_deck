@@ -346,6 +346,59 @@ func TestWorkspaceMenuTogglesTokenChartInline(t *testing.T) {
 	}
 }
 
+func TestF3TokenDividerReversesAtCurrentRow(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(90, 35)
+	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: 90, height: 30}}
+	c := &chat{screen: pane, chartCollapsed: true}
+	c.chart.record(core.CodexTokenSample{At: time.Now(), Input: 100})
+	v := &workspaceView{screen: screen, workspace: &workspace{tabs: []*chat{c}}}
+	divider := func(now time.Time) int {
+		t.Helper()
+		screen.Clear()
+		pane.transcriptFrameAt = now
+		c.render()
+		for y := 3; y < 28; y++ {
+			if glyph, _, _, _ := screen.GetContent(2, y); glyph == '─' {
+				return y
+			}
+		}
+		t.Fatal("missing transcript divider")
+		return 0
+	}
+	f3 := func() {
+		t.Helper()
+		if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyF3, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed := divider(time.Now())
+	f3()
+	start := c.chartSweep.started
+	middle := divider(start.Add(tokenChartSweepDuration / 2))
+	if middle <= closed {
+		t.Fatal("the divider should move down during opening")
+	}
+	if glyph, _, _, _ := screen.GetContent(chartLeft-1, middle+1); glyph == '│' {
+		t.Fatal("graph rows below the moving divider should still be hidden")
+	}
+	c.chartSweep.started = time.Now().Add(-tokenChartSweepDuration / 2)
+	f3()
+	reversed := c.chartSweep.started
+	if divider(reversed) != middle || divider(reversed.Add(tokenChartSweepDuration)) != closed {
+		t.Fatal("reversing should keep the divider in place and return it to the original row")
+	}
+	f3()
+	start = c.chartSweep.started
+	if divider(start.Add(tokenChartSweepDuration)) <= middle || !c.chartSweep.started.IsZero() {
+		t.Fatal("opening should finish at full height after half a second")
+	}
+}
+
 func TestWorkspaceF3DisplaysGraphWhenSplitPaneIsShort(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
