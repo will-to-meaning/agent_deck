@@ -19,25 +19,30 @@ var (
 	getForeground    = terminalUser32.NewProc("GetForegroundWindow")
 	sendInput        = terminalUser32.NewProc("SendInput")
 	getAsyncKeyState = terminalUser32.NewProc("GetAsyncKeyState")
+	isWindowVisible  = terminalUser32.NewProc("IsWindowVisible")
 )
 
 // Resolve the owner of our ConPTY window, including after a tab is moved.
-func terminalFullscreen() (uintptr, bool) {
+func terminalWindow() (host uintptr, terminal, full bool) {
 	console, _, _ := getConsoleWindow.Call()
 	if console == 0 {
-		return 0, false
+		return 0, false, false
 	}
-	host, _, _ := getAncestor.Call(console, 3) // GA_ROOTOWNER
+	host, _, _ = getAncestor.Call(console, 3) // GA_ROOTOWNER
 	var name [128]uint16
 	n, _, _ := getClassName.Call(host, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
-	if windows.UTF16ToString(name[:n]) != "CASCADIA_HOSTING_WINDOW_CLASS" {
-		return 0, false
+	switch windows.UTF16ToString(name[:n]) {
+	case "ConsoleWindowClass":
+		if visible, _, _ := isWindowVisible.Call(host); visible != 0 {
+			return host, false, false
+		}
+	case "CASCADIA_HOSTING_WINDOW_CLASS":
+		style, _, _ := getWindowStyle.Call(host, uintptr(^uint32(15))) // GWL_STYLE
+		if style != 0 {
+			return host, true, style&0x80000000 != 0 // WS_POPUP in fullscreen.
+		}
 	}
-	style, _, _ := getWindowStyle.Call(host, uintptr(^uint32(15))) // GWL_STYLE
-	if style == 0 {
-		return 0, false
-	}
-	return host, style&0x80000000 != 0 // Windows Terminal sets WS_POPUP in fullscreen.
+	return 0, false, false
 }
 
 // INPUT contains an aligned union whose largest member is MOUSEINPUT.
@@ -99,12 +104,27 @@ func (t *fullscreenTracker) observe(full bool, request func() bool, save func(bo
 }
 
 func restoreFullscreen(config *core.Config) func() {
-	stored := config.GetDisplay().Fullscreen
+	display := config.GetDisplay()
+	stored := display.Fullscreen
 	tracker := fullscreenTracker{saved: stored, restoring: stored != nil}
+	monitor := terminalMonitorTracker{saved: display.TerminalMonitor, restoring: display.TerminalMonitor != ""}
 	stop, done := make(chan struct{}), make(chan struct{})
 	observe := func(allowRequest bool) {
-		host, full := terminalFullscreen()
+		host, terminal, full := terminalWindow()
 		if host == 0 {
+			return
+		}
+		if current, ok := monitorOfWindow(host); ok {
+			err := monitor.observe(current.deviceName(), allowRequest, func(name string) {
+				moveTerminalToMonitor(host, full, current, name)
+			}, func(name string) error {
+				return config.UpdateDisplay(func(d *core.DisplayConfig) { d.TerminalMonitor = name })
+			})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "AgentDeck:", err)
+			}
+		}
+		if !terminal {
 			return
 		}
 		err := tracker.observe(full, func() bool { return allowRequest && requestTerminalF11(host) }, func(value bool) error {

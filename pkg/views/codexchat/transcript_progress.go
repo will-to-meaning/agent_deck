@@ -1,0 +1,191 @@
+package codexchat
+
+import (
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/kira-peter/agent_deck/pkg/core"
+	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
+	visual "github.com/will-to-meaning/terminal_visuals"
+)
+
+const (
+	transcriptLetterInterval = 20 * time.Millisecond
+	messageRevealDuration    = 160 * time.Millisecond
+)
+
+type messageReveal struct {
+	from, end int
+	at        time.Time
+}
+
+type codexPlayback struct {
+	visible, ready, scanned int
+	spans                   []messageReveal
+	next                    time.Time
+	sealed                  bool
+}
+
+func (c *chat) bufferCodexText(id, old, text string, complete bool, now time.Time) bool {
+	if id == "" || text == "" {
+		return false
+	}
+	p := c.codexPlayback[id]
+	if p == nil {
+		if text == old {
+			return true
+		}
+		start := 0
+		if strings.HasPrefix(text, old) {
+			start = len(old)
+		}
+		p = &codexPlayback{visible: start, ready: start, scanned: start}
+		if c.codexPlayback == nil {
+			c.codexPlayback = make(map[string]*codexPlayback)
+		}
+		c.codexPlayback[id] = p
+	} else if !strings.HasPrefix(text, old) {
+		// A final server snapshot can replace a streamed prefix.
+		start := 0
+		if p.visible <= len(old) && strings.HasPrefix(text, old[:p.visible]) {
+			start = p.visible
+		}
+		*p = codexPlayback{visible: start, ready: start, scanned: start}
+	}
+	p.feed(text, complete, now)
+	return p.ready > 0
+}
+
+func (p *codexPlayback) feed(text string, complete bool, now time.Time) {
+	end := p.ready
+	for p.scanned < len(text) && !complete {
+		r, cells := utf8.DecodeRuneInString(text[p.scanned:])
+		after := p.scanned + cells
+		// Wait for the next character before deciding whether a period is
+		// punctuation or part of a filename, decimal, or similar token.
+		if r == '.' && after == len(text) {
+			break
+		}
+		switch r {
+		case '。', '！', '？', '!', '?', '\n':
+			end = after
+		case '.':
+			next, _ := utf8.DecodeRuneInString(text[after:])
+			if unicode.IsSpace(next) || strings.ContainsRune("\"'”’)]", next) {
+				end = after
+			}
+		}
+		p.scanned = after
+	}
+	if complete {
+		end = len(text)
+		p.scanned = end
+	}
+	if p.next.Before(now) {
+		p.next = now
+	}
+	for p.ready < end {
+		r, size := utf8.DecodeRuneInString(text[p.ready:end])
+		p.spans = append(p.spans, messageReveal{p.ready, p.ready + size, p.next})
+		p.ready += size
+		if r != '\r' && r != '\n' {
+			p.next = p.next.Add(transcriptLetterInterval)
+		}
+	}
+	p.sealed = complete
+}
+
+func (c *chat) finishCodexPlayback(now time.Time) {
+	for id, p := range c.codexPlayback {
+		if index, ok := c.itemIndex[id]; ok {
+			p.feed(c.items[index].Text, true, now)
+		}
+	}
+}
+
+func (c *chat) advanceCodexPlayback(now time.Time) bool {
+	active := false
+	for id, p := range c.codexPlayback {
+		first := 0
+		for _, span := range p.spans {
+			if span.at.After(now) {
+				break
+			}
+			p.visible = span.end
+			if now.Sub(span.at) >= messageRevealDuration {
+				first++
+			}
+		}
+		p.spans = p.spans[first:]
+		if len(p.spans) != 0 {
+			active = true
+		} else if p.sealed {
+			delete(c.codexPlayback, id)
+		}
+	}
+	return active
+}
+
+func (p *codexPlayback) displayText(text string) string {
+	visible := min(p.visible, len(text))
+	if visible < len(text) && strings.ContainsAny(text, "[\uE200") {
+		for _, match := range visualizationMarkup.FindAllStringIndex(text, -1) {
+			if match[0] < visible && visible < match[1] {
+				visible = match[0]
+				break
+			}
+		}
+	}
+	return text[:visible]
+}
+
+func (c *chat) showThinking() bool {
+	return c.reservesThinkingLine() && c.working && !c.codexResponding && len(c.prompts) == 0
+}
+
+func (c *chat) reservesThinkingLine() bool {
+	return c.agentKind() == core.SourceCodex && !c.showToolCalls
+}
+
+func (c *chat) drawThinking(x, y, width int, pane *paneScreen) {
+	label := local("Thinking", "思考中")
+	c.draw(x, y, width, label+"...", chartDim)
+	start := textwidth.StringWidth(label)
+	if pane == nil || pane.transcriptFrameAt.IsZero() || start+3 > width {
+		return
+	}
+	step := int(pane.transcriptFrameAt.UnixMilli()/170) % 4
+	for i := range 3 {
+		color := ink.Muted
+		if i == step {
+			color = ink.Accent
+		}
+		c.screen.SetContent(x+start+i, y, '.', nil, baseStyle.Foreground(inkColor(color)))
+	}
+}
+
+func (c *chat) drawRevealingText(x, y, width int, row transcriptRow, spans []messageReveal, now time.Time) {
+	limit := x + width
+	for offset, r := range row.source {
+		if unicode.IsControl(r) {
+			r = ' '
+		}
+		cells := max(1, textwidth.StringWidth(string(r)))
+		if x+cells > limit {
+			break
+		}
+		pos := row.textOffset + offset
+		for len(spans) > 0 && pos >= spans[0].end {
+			spans = spans[1:]
+		}
+		style := row.style
+		if len(spans) > 0 && pos >= spans[0].from {
+			progress := min(1., max(0., float64(now.Sub(spans[0].at))/float64(messageRevealDuration)))
+			style = fadeTextStyle(style, .08+.92*visual.EaseInOutCubic(progress))
+		}
+		c.screen.SetContent(x, y, r, nil, style)
+		x += cells
+	}
+}

@@ -121,7 +121,7 @@ func TestWorkspaceF3OpensTokenDetailsWithoutDismissingForm(t *testing.T) {
 func TestWorkspaceMenuOpensTokenDetailsWithoutF3(t *testing.T) {
 	w := &workspace{tabs: []*chat{{}}, split: true, overview: true}
 	v := &workspaceView{workspace: w}
-	for _, key := range []tcell.Key{tcell.KeyF1, tcell.KeyUp, tcell.KeyUp, tcell.KeyUp, tcell.KeyEnter} {
+	for _, key := range []tcell.Key{tcell.KeyF1, tcell.KeyUp, tcell.KeyUp, tcell.KeyUp, tcell.KeyUp, tcell.KeyEnter} {
 		if err := v.HandleEvent(tcell.NewEventKey(key, 0, 0)); err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +142,7 @@ func TestWorkspaceMenuTogglesTokenChartInline(t *testing.T) {
 	c.chart.record(core.CodexTokenSample{At: time.Now(), Input: 200})
 	v := &workspaceView{workspace: &workspace{tabs: []*chat{c}}, screen: screen}
 	for _, wantCollapsed := range []bool{false, true} {
-		for _, key := range []tcell.Key{tcell.KeyF1, tcell.KeyUp, tcell.KeyUp, tcell.KeyUp, tcell.KeyEnter} {
+		for _, key := range []tcell.Key{tcell.KeyF1, tcell.KeyUp, tcell.KeyUp, tcell.KeyUp, tcell.KeyUp, tcell.KeyEnter} {
 			if err := v.HandleEvent(tcell.NewEventKey(key, 0, 0)); err != nil {
 				t.Fatal(err)
 			}

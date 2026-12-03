@@ -28,6 +28,8 @@ type transcriptRow struct {
 	bubble       *transcriptBubble
 	border       bool
 	continuation bool
+	source       string
+	textOffset   int
 }
 
 type transcriptMessage struct {
@@ -51,12 +53,16 @@ func newTranscriptMessage(entry item, rows []transcriptRow) *transcriptMessage {
 	if id == "" {
 		id = entry.ID
 	}
+	if entry.pendingUserText != "" {
+		id = ""
+	}
 	return &transcriptMessage{key: entry.ID, id: id, text: body.String()}
 }
 
 type transcriptBubble struct {
 	x, width   int
 	edge, fill tcell.Style
+	noBorder   bool
 }
 
 func visualizationPath(project, path string) string {
@@ -124,47 +130,71 @@ func (c *chat) transcriptRows(entry item, width int) []transcriptRow {
 		return rows
 	}
 	own := entry.Type == "userMessage"
-	bubbleWidth := width - 2
+	prefs := c.chatAppearance()
+	bubbleWidth := chatBubbleWidth(width, own, prefs["width"])
+	textKey, borderKey := "agentText", "agentBorder"
+	borderColor := inkColor(ink.Accent)
 	if own {
-		bubbleWidth = max(12, width*4/5)
+		textKey, borderKey = "selfText", "selfBorder"
+		borderColor = inkColor(ink.Secondary)
+	}
+	fg, _, _ := style.Decompose()
+	style = style.Foreground(chatColor(prefs[textKey], fg))
+	noBorder := prefs["border"] == "hide"
+	stamp := ""
+	if !noBorder && prefs["time"] != "hide" && hasTranscriptTime(entry) {
+		stamp = " " + formatChatTime(entry.at, prefs["clock"]) + " "
 	}
 	bodyWidth := bubbleWidth - 4
 	finish := func(rows []transcriptRow) []transcriptRow {
 		name := " " + textwidth.Truncate(label, bubbleWidth-4) + " "
-		contentWidth := textwidth.StringWidth(name) + 2
+		contentWidth := max(textwidth.StringWidth(name), textwidth.StringWidth(stamp)) + 2
 		for _, row := range rows {
 			contentWidth = max(contentWidth, textwidth.StringWidth(row.text)+4)
 		}
 		bubble := &transcriptBubble{
-			width: contentWidth,
-			edge:  baseStyle.Foreground(inkColor(ink.Accent)),
-			fill:  baseStyle.Background(inkColor(ink.Surface)),
+			width:    contentWidth,
+			edge:     baseStyle.Foreground(chatColor(prefs[borderKey], borderColor)),
+			fill:     baseStyle.Background(inkColor(ink.Surface)),
+			noBorder: noBorder,
 		}
 		rail := strings.Repeat("─", contentWidth-2-textwidth.StringWidth(name))
 		top := name + rail
 		if own {
 			bubble.x = width - contentWidth
-			bubble.edge = baseStyle.Foreground(inkColor(ink.Secondary))
 			top = rail + name
 		}
 		bordered := make([]transcriptRow, 0, len(rows)+2)
-		bordered = append(bordered, transcriptRow{x: bubble.x, text: "╭" + top + "╮", style: bubble.edge, bubble: bubble, border: true})
+		header, headerStyle := "╭"+top+"╮", bubble.edge
+		if bubble.noBorder {
+			padding := strings.Repeat(" ", len([]rune(rail))+1)
+			header = " " + name + padding
+			if own {
+				header = padding + name + " "
+			}
+			headerStyle = baseStyle.Foreground(borderColor).Background(inkColor(ink.Surface))
+		}
+		bordered = append(bordered, transcriptRow{x: bubble.x, text: header, style: headerStyle, bubble: bubble, border: true})
 		for _, row := range rows {
 			row.x, row.bubble = bubble.x+2, bubble
 			row.style = row.style.Background(inkColor(ink.Surface))
 			bordered = append(bordered, row)
 		}
-		bottom := "╰" + strings.Repeat("─", contentWidth-2) + "╯"
+		if bubble.noBorder {
+			return bordered
+		}
+		bottom := "╰" + strings.Repeat("─", contentWidth-2-textwidth.StringWidth(stamp)) + stamp + "╯"
 		return append(bordered, transcriptRow{x: bubble.x, text: bottom, style: bubble.edge, bubble: bubble, border: true})
 	}
 	var rows []transcriptRow
-	appendText := func(text string) {
-		wrapRows(text, bodyWidth, func(line string, continuation bool) {
-			rows = append(rows, transcriptRow{text: line, style: style, continuation: continuation})
+	appendText := func(text string, offset int) {
+		wrapSourceRows(text, bodyWidth, func(line string, start int, continuation bool) {
+			rows = append(rows, transcriptRow{text: cleanLine(line), style: style, continuation: continuation,
+				source: line, textOffset: offset + start})
 		})
 	}
 	if own {
-		appendText(message)
+		appendText(message, 0)
 		return finish(rows)
 	}
 	if entry.Type == "imageGeneration" && isPreviewImage(entry.SavedPath) {
@@ -193,9 +223,12 @@ func (c *chat) transcriptRows(entry item, width int) []transcriptRow {
 		if path == "" {
 			continue
 		}
-		before := strings.Trim(message[consumed:match[0]], "\r\n")
+		segment := message[consumed:match[0]]
+		before := strings.TrimLeft(segment, "\r\n")
+		offset := consumed + len(segment) - len(before)
+		before = strings.TrimRight(before, "\r\n")
 		if before != "" {
-			appendText(before)
+			appendText(before, offset)
 		}
 		rows = append(rows, previewLink(path, page.Title, bodyWidth))
 		consumed = match[1]
@@ -205,7 +238,7 @@ func (c *chat) transcriptRows(entry item, width int) []transcriptRow {
 		after = strings.TrimLeft(after, "\r\n")
 	}
 	if after != "" || len(rows) == 0 {
-		appendText(after)
+		appendText(after, len(message)-len(after))
 	}
 	return finish(rows)
 }
@@ -215,8 +248,9 @@ type visualizationHit struct {
 	path        string
 }
 
-func (v *workspaceView) updateTranscriptMouse() {
-	enable := (len(v.selectionRows) > 0 || len(v.referenceCloseHits) > 0) && v.menu.kind == menuNone && !v.fanClosing()
+func (v *workspaceView) updateWorkspaceMouse() {
+	enable := (len(v.tabHits) > 0 || len(v.selectionRows) > 0 || len(v.referenceCloseHits) > 0) &&
+		(v.menu.kind == menuNone || v.tabMenu != nil) && !v.fanClosing() && !v.tokenDetails && !v.closingAll && v.restoring == nil
 	if enable == v.visualizationMouse {
 		return
 	}
@@ -224,6 +258,9 @@ func (v *workspaceView) updateTranscriptMouse() {
 	if enable {
 		v.screen.EnableMouse(tcell.MouseDragEvents)
 	} else {
+		v.pressedFocusPane = nil
+		v.leftMouseDown = false
+		v.rightMouseDown = false
 		v.screen.DisableMouse()
 	}
 }

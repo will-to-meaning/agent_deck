@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/views"
@@ -129,19 +130,44 @@ func NewRestoredWorkspace() views.View {
 		return v
 	}
 	plan := saved.restorePlan()
-	for _, pane := range plan.panes {
-		liveWorkspace.openFor(pane.Agent, pane.Project, pane.Home, pane.session)
+	v.restoring = &workspaceOpening{saved: saved, plan: plan}
+	return v
+}
+
+type workspaceOpening struct {
+	saved workspaceSnapshot
+	plan  workspaceRestorePlan
+	next  int
+}
+
+func (v *workspaceView) advanceWorkspaceRestore(open func(core.SourceKind, string, string, *core.Session)) {
+	state := v.restoring
+	w := v.workspace
+	v.startPaneMotion()
+	if v.motion != nil {
+		return
 	}
-	liveWorkspace.active = min(plan.focused, max(len(liveWorkspace.tabs)-1, 0))
-	liveWorkspace.split, liveWorkspace.overview = saved.Split, saved.Split && saved.Overview
-	liveWorkspace.sidebar = saved.Split && saved.Sidebar && !liveWorkspace.overview
+	saved, plan := state.saved, state.plan
+	if state.next < len(plan.panes) {
+		w.split = saved.Split
+		w.sidebar = saved.Split && saved.Sidebar && !saved.Overview
+		pane := plan.panes[state.next]
+		state.next++
+		open(pane.Agent, pane.Project, pane.Home, pane.session)
+		v.focusSince = time.Now()
+		v.startPaneMotion()
+		return
+	}
+	w.active = min(plan.focused, max(len(w.tabs)-1, 0))
+	w.split, w.overview = saved.Split, saved.Split && saved.Overview
+	w.sidebar = saved.Split && saved.Sidebar && !w.overview
+	v.restoring = nil
 	if plan.skipped+plan.newSessions > 0 {
 		v.message = fmt.Sprintf(local(
 			"Restored %d windows · %d unavailable projects skipped · %d missing sessions opened as new",
 			"已恢复 %d 个窗口 · 跳过 %d 个不可用项目 · %d 个会话已改为新建",
 		), len(plan.panes), plan.skipped, plan.newSessions)
 	}
-	return v
 }
 
 type paneToRestore struct {

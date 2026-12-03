@@ -12,6 +12,246 @@ import (
 	"github.com/kira-peter/agent_deck/pkg/core"
 )
 
+func TestClickWorkspaceTabsFocusesVisibleSessionsWithoutTranscript(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(60, 24)
+	w := &workspace{split: true, overview: true, motionOff: true, active: 5}
+	for range 8 {
+		w.tabs = append(w.tabs, &chat{ready: true})
+	}
+	v := &workspaceView{screen: screen, workspace: w}
+	defer v.stopFrame()
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.selectionRows) != 0 || !v.visualizationMouse || len(v.tabHits) != 5 {
+		t.Fatal("rendered tabs should enable mouse events with no transcript")
+	}
+	clickWorkspace(t, v, 0, 1)
+	if w.active != 3 || w.overview || !w.split {
+		t.Fatal("clicking the first visible tab border should select session 4 and leave overview")
+	}
+
+	w.sidebar = true
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	last := v.tabHits[len(v.tabHits)-1]
+	for _, event := range []*tcell.EventMouse{
+		tcell.NewEventMouse(last.end-1, 3, tcell.Button1, 0),
+		tcell.NewEventMouse(last.end-1, workspaceTop, tcell.ButtonNone, 0),
+	} {
+		if err := v.HandleEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.active != 3 {
+		t.Fatal("releasing outside the label should leave focus unchanged")
+	}
+	clickWorkspace(t, v, last.end-1, 3)
+	if w.tabs[w.active] != last.pane || !w.sidebar {
+		t.Fatal("clicking the last visible tab should switch the main pane")
+	}
+}
+
+func TestRightClickWorkspaceTabOpensClickableF1Options(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(100, 32)
+	a, b := &chat{ready: true}, &chat{ready: true}
+	w := &workspace{tabs: []*chat{a, b}, split: true}
+	v := &workspaceView{screen: screen, workspace: w}
+	defer v.stopFrame()
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.HandleEvent(tcell.NewEventMouse(v.tabHits[1].start, 2, tcell.ButtonSecondary, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	layout := v.tabMenuLayout(screen.Size())
+	if w.active != 0 || v.fanPane != 1 || v.menu.kind != menuRoot ||
+		layout.end != len(v.rootMenuRows()) || v.tabMenu.flight.duration != time.Second || !v.visualizationMouse {
+		t.Fatal("right-click should keep focus and animate the targeted pane's complete F1 menu")
+	}
+	clickWorkspace(t, v, layout.bounds.x+2, layout.bounds.y+3+rootChatAppearance)
+	if v.menu.kind != menuChatAppearance || v.tabMenu == nil {
+		t.Fatal("clicking an F1 item should open its usual submenu")
+	}
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	child := v.tabMenuLayout(screen.Size())
+	root := v.tabMenuRoot(screen.Size())
+	if root.bounds != layout.bounds || root.contains(child.bounds.x, child.bounds.y) ||
+		v.tabMenu.flight.menuBounds != child.bounds || v.tabMenu.flight.duration != time.Second {
+		t.Fatal("the first level should stay in place while the second level assembles beside it")
+	}
+	if char, _, _, _ := screen.GetContent(root.bounds.x, root.bounds.y); char != '┌' {
+		t.Fatal("the first-level frame should stay visible over the child assembly")
+	}
+	clickWorkspace(t, v, child.bounds.x+2, child.bounds.y+3+len(chatSettings))
+	if v.menu.kind != menuToolCalls {
+		t.Fatal("the tool visibility control should be nested under Chat appearance")
+	}
+	details := v.tabMenuLayout(screen.Size())
+	clickWorkspace(t, v, details.bounds.x+2, details.bounds.y+4)
+	if !b.showToolCalls || a.showToolCalls || w.active != 0 || v.menu.kind != menuChatAppearance || v.tabMenu == nil {
+		t.Fatal("submenu choices should apply to the right-clicked pane and retain focus")
+	}
+	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyEscape, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if v.tabMenuLayout(screen.Size()).bounds != root.bounds || v.tabMenu.flight.active(time.Now()) {
+		t.Fatal("confirming the submenu should leave the root in place without replaying its animation")
+	}
+
+	clickWorkspace(t, v, 0, 0)
+	screen.SetSize(60, 19)
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.HandleEvent(tcell.NewEventMouse(v.tabHits[1].start, 2, tcell.ButtonSecondary, 0)); err != nil {
+		t.Fatal(err)
+	}
+	layout = v.tabMenuLayout(screen.Size())
+	if layout.end == len(layout.rows) {
+		t.Fatal("a short terminal should show a scrollable portion of the full menu")
+	}
+	for range rootRestartDeck {
+		if err := v.HandleEvent(tcell.NewEventMouse(layout.bounds.x+2, layout.bounds.y+3, tcell.WheelDown, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	layout = v.tabMenuLayout(screen.Size())
+	if layout.end != len(layout.rows) || v.menu.list.Selected != rootRestartDeck {
+		t.Fatal("scrolling should reach the last F1 option")
+	}
+}
+
+func TestWorkspacePaneMouseActionsDependOnFocus(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(120, 32)
+	a := &chat{ready: true}
+	b := &chat{ready: true, items: []item{{Type: "agentMessage", ID: "message", Text: "Answer"}}}
+	w := &workspace{tabs: []*chat{a, b}, split: true, motionOff: true}
+	v := &workspaceView{screen: screen, workspace: w}
+	defer v.stopFrame()
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	var message transcriptPoint
+	for _, row := range v.selectionRows {
+		if row.pane == b && row.message != nil {
+			message = transcriptPoint{row.hitX, row.y}
+			break
+		}
+	}
+	if message == (transcriptPoint{}) {
+		t.Fatal("expected a visible message in the inactive pane")
+	}
+	pane := v.paneHits[1]
+	blank := transcriptPoint{pane.x + 2, pane.y + pane.height - 2}
+	for _, point := range []transcriptPoint{blank, message} {
+		if err := v.HandleEvent(tcell.NewEventMouse(point.x, point.y, tcell.ButtonSecondary, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if v.tabMenu == nil || v.fanPane != 1 || w.active != 0 || v.selection.menu().bounds.width != 0 ||
+			v.rootMenuRows()[rootChatAppearance].disabled {
+			t.Fatal("right-clicking anywhere in an inactive pane should open window commands without changing focus")
+		}
+		if err := v.HandleEvent(tcell.NewEventMouse(point.x, point.y, tcell.ButtonNone, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyEscape, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clickWorkspace(t, v, message.x, message.y)
+	if w.active != 1 || v.selection.text != "" {
+		t.Fatal("left-clicking the inactive message should focus its pane")
+	}
+	if err := v.HandleEvent(tcell.NewEventMouse(message.x, message.y, tcell.ButtonSecondary, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if v.selection.menu().bounds.width == 0 || v.tabMenu != nil {
+		t.Fatal("right-clicking the same message once focused should open Copy/Follow up")
+	}
+}
+
+func TestRightClickRetargetsOpenWorkspaceContextMenu(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(120, 30)
+	a := &chat{ready: true, items: []item{{Type: "agentMessage", ID: "answer", Text: "Answer"}}}
+	b := &chat{ready: true}
+	w := &workspace{tabs: []*chat{a, b}, split: true}
+	v := &workspaceView{screen: screen, workspace: w}
+	defer v.stopFrame()
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	row := v.selectionRows[0]
+	mouse := func(x, y int, buttons tcell.ButtonMask) {
+		t.Helper()
+		if err := v.HandleEvent(tcell.NewEventMouse(x, y, buttons, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rightClick := func(x, y int) {
+		mouse(x, y, tcell.ButtonSecondary)
+		mouse(x, y, tcell.ButtonNone)
+	}
+
+	rightClick(v.tabHits[1].start, 2)
+	if v.tabMenu == nil || v.tabMenu.pane != b {
+		t.Fatal("expected the inactive pane menu")
+	}
+	first := v.tabMenu
+	mouse(v.tabHits[0].start, 2, tcell.ButtonSecondary)
+	if v.tabMenu == nil || v.tabMenu == first || v.tabMenu.pane != a || v.tabMenu.at != (transcriptPoint{v.tabHits[0].start, 2}) {
+		t.Fatal("a second right-click should rebuild the window menu at the new tab")
+	}
+	reopened := v.tabMenu
+	mouse(row.hitX, row.y, tcell.ButtonSecondary)
+	if v.tabMenu != reopened {
+		t.Fatal("holding the button while moving should keep the current popup")
+	}
+	mouse(row.hitX, row.y, tcell.ButtonNone)
+
+	rightClick(row.hitX, row.y)
+	if v.tabMenu != nil || v.selection.menu().bounds.width == 0 || v.selection.message.id != "answer" {
+		t.Fatal("right-clicking a focused message should replace the window menu with Copy/Follow up")
+	}
+	rightClick(v.tabHits[1].start, 2)
+	if v.tabMenu == nil || v.tabMenu.pane != b || v.selection.menu().bounds.width != 0 || w.active != 0 {
+		t.Fatal("right-clicking back should replace the message menu without moving focus")
+	}
+	rightClick(0, 0)
+	if v.tabMenu != nil || v.menu.kind != menuNone || v.selection.menu().bounds.width != 0 {
+		t.Fatal("right-clicking a position without a menu should dismiss the old popup")
+	}
+}
+
 func TestF1OpenSessionRoutesToFocusedHomeWithoutStoppingWork(t *testing.T) {
 	left := &chat{home: "first-home", working: true}
 	right := &chat{home: "second-home", kind: core.SourceClaude, working: true}
@@ -166,6 +406,38 @@ func TestWorkspaceMenuStagesModelAndExitFocusesActiveWork(t *testing.T) {
 	}
 }
 
+func TestRestartDeckAvailableOnlyWithoutActiveWork(t *testing.T) {
+	first := &chat{ready: true}
+	second := &chat{ready: true}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{first, second}}}
+	rows := v.rootMenuRows()
+	if rootRestartDeck != len(rows)-1 || rootCloseAll != rootRestartDeck-1 ||
+		rows[rootCloseAll].label != local("Close Deck", "关闭 Deck") {
+		t.Fatal("Close Deck and Restart Deck should be the final two options, in that order")
+	}
+	choose := func() error {
+		v.openMenu(menuRoot, rootRestartDeck)
+		return v.handleMenu(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
+	}
+	second.working = true
+	if !v.rootMenuRows()[rootRestartDeck].disabled || choose() != nil || v.menu.notice == "" {
+		t.Fatal("an active turn in any pane should block restarting")
+	}
+	second.working = false
+	first.prompts = []sessionPrompt{{id: "waiting"}}
+	if !v.rootMenuRows()[rootRestartDeck].disabled || choose() != nil || first.closed || second.closed {
+		t.Fatal("a pending form should protect its pane even without an active turn")
+	}
+	first.prompts = nil
+	if v.rootMenuRows()[rootRestartDeck].disabled || !errors.Is(choose(), ErrRestartDeck) {
+		t.Fatal("the root action should request an application restart once all windows are idle")
+	}
+	v.workspace.tabs = nil
+	if v.rootMenuRows()[rootRestartDeck].disabled || !errors.Is(choose(), ErrRestartDeck) {
+		t.Fatal("an empty workspace should also allow restarting Deck")
+	}
+}
+
 func TestRestartMenuTargetsOnlyFocusedIdleWindow(t *testing.T) {
 	first := &chat{project: "first", ready: true}
 	current := &chat{kind: core.SourceClaude, project: "current", ready: true}
@@ -223,6 +495,7 @@ func TestCloseAllAndQuitWaitsForEveryWindow(t *testing.T) {
 	advance := func() error { return v.HandleEvent(tcell.NewEventInterrupt(workspaceUpdate{owner: w})) }
 	_ = key(tcell.KeyF1)
 	_ = key(tcell.KeyUp)
+	_ = key(tcell.KeyUp)
 	if !v.rootMenuRows()[rootCloseAll].disabled || key(tcell.KeyEnter) != nil || v.menu.notice != closeAllBlocked() || first.closed || second.closed {
 		t.Fatal("a running window should block the action before any window is closed")
 	}
@@ -233,7 +506,10 @@ func TestCloseAllAndQuitWaitsForEveryWindow(t *testing.T) {
 	if err := advance(); err != nil || v.motion == nil || !v.motion.closing || second.closed {
 		t.Fatalf("closing should wait for the first window's animation: %v", err)
 	}
-	v.motion.started = time.Now().Add(-paneReveal - paneReflow)
+	if v.motion.revealDuration() != paneReveal*2/3 || v.motion.reflow(len(w.tabs)) != paneReflow*2/3 {
+		t.Fatal("Close Deck should shorten both animation phases by one third")
+	}
+	v.motion.started = time.Now().Add(-(paneReveal + paneReflow) * 2 / 3)
 	backendDone := make(chan struct{})
 	v.closingWindow = backendDone
 	if err := advance(); err != nil || second.closed {
@@ -582,14 +858,21 @@ func TestWorkspaceShowsToolSummariesAndDetailsOnlyInTheFocusedWindow(t *testing.
 	if right.showToolCalls || right.showTools || strings.Contains(render(), command) {
 		t.Fatal("tool summaries should remain hidden until enabled in F1")
 	}
-	v.openMenu(menuRoot, rootToolCalls)
-	key(tcell.KeyEnter)
+	openDetails := func() {
+		t.Helper()
+		v.openMenu(menuRoot, rootChatAppearance)
+		key(tcell.KeyEnter)
+		v.menu.list.Selected = len(chatSettings)
+		key(tcell.KeyEnter)
+	}
+	openDetails()
 	key(tcell.KeyPgDn)
 	key(tcell.KeyEnter)
 	if output := render(); left.showToolCalls || !right.showToolCalls || right.showTools ||
 		!strings.Contains(output, command) || strings.Contains(output, result) {
 		t.Fatal("F1 should show just the focused pane's tool summaries")
 	}
+	key(tcell.KeyF1)
 	key(tcell.KeyF2)
 	if output := render(); left.showTools || !right.showTools || right.scroll == 0 || !strings.Contains(output, result) {
 		t.Fatal("F2 did not show the earlier output in the focused pane")
@@ -598,8 +881,7 @@ func TestWorkspaceShowsToolSummariesAndDetailsOnlyInTheFocusedWindow(t *testing.
 	if !right.showToolCalls || right.showTools || right.scroll != 0 {
 		t.Fatal("F2 should close only expanded details and return to the newest message")
 	}
-	v.openMenu(menuRoot, rootToolCalls)
-	key(tcell.KeyEnter)
+	openDetails()
 	key(tcell.KeyPgUp)
 	key(tcell.KeyEnter)
 	if right.showToolCalls || right.showTools || strings.Contains(render(), command) {

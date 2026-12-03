@@ -88,7 +88,9 @@ func (c *chat) connectClaude(historyPath string, wake func()) {
 		c.model = c.desiredModel
 	}
 	for i, message := range history {
-		c.appendClaudeMessage(fmt.Sprintf("claude-history-%d", i), message.Role, message.Content, message.ID)
+		entry := claudeMessage(fmt.Sprintf("claude-history-%d", i), message.Role, message.Content, message.ID)
+		entry.at = message.Time
+		c.saveItem(entry)
 	}
 	if !modified.IsZero() && usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens > 0 {
 		c.chart.record(core.CodexTokenSample{At: modified, Input: usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens, Output: usage.OutputTokens})
@@ -105,16 +107,27 @@ func newClaudeID() string {
 }
 
 func (c *chat) appendClaudeMessage(id, role, text, messageID string) {
-	if role == "assistant" {
-		c.saveItem(item{ID: id, MessageID: messageID, Type: "agentMessage", Text: text})
-		return
+	entry := claudeMessage(id, role, text, messageID)
+	if _, known := c.itemIndex[id]; !known {
+		entry.at = time.Now()
 	}
+	c.saveItem(entry)
+}
+
+func claudeMessage(id, role, text, messageID string) item {
+	if role == "assistant" {
+		return item{ID: id, MessageID: messageID, Type: "agentMessage", Text: text}
+	}
+	return newUserMessage(id, messageID, text)
+}
+
+func newUserMessage(id, messageID, text string) item {
 	entry := item{ID: id, MessageID: messageID, Type: "userMessage"}
 	entry.Content = append(entry.Content, struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}{Type: "text", Text: text})
-	c.saveItem(entry)
+	return entry
 }
 
 // startClaudeTurn is called with the chat locked. Claude Code's print process is

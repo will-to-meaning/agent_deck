@@ -81,7 +81,7 @@ func TestRightClickBubblePaddingAttachesMessageIDWithoutChangingDraft(t *testing
 	left := &chat{draft: []rune("current tab")}
 	const body = "First paragraph\n\nSecond line\ncontinued"
 	right := &chat{threadID: "right-session", draft: []rune("why?"), items: []item{{ID: "reply-42", Type: "agentMessage", Text: body}}}
-	w := &workspace{tabs: []*chat{left, right}, split: true}
+	w := &workspace{tabs: []*chat{left, right}, active: 1, split: true}
 	v := &workspaceView{screen: screen, workspace: w}
 	defer v.stopFrame()
 	if err := v.Render(); err != nil {

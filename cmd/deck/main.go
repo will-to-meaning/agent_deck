@@ -177,10 +177,44 @@ func (m model) requestExit() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// The replacement process consumes this before starting any agent subprocesses.
+const restartWorkspaceEnv = "AGENTDECK_RESTART_WORKSPACE"
+
 func main() {
+	if runDeck() {
+		mode := "empty"
+		if codexchat.HasSessions() {
+			mode = "restore"
+		}
+		if err := os.Setenv(restartWorkspaceEnv, mode); err != nil {
+			fmt.Fprintln(os.Stderr, "AgentDeck:", err)
+			return
+		}
+		if err := restartDeck(); err != nil {
+			fmt.Fprintln(os.Stderr, "AgentDeck:", err)
+		}
+	}
+}
+
+func restartWorkspaceStartupView() string {
+	mode := os.Getenv(restartWorkspaceEnv)
+	_ = os.Unsetenv(restartWorkspaceEnv)
+	switch mode {
+	case "restore":
+		return codexchat.RestoreViewID
+	case "empty":
+		return codexchat.ViewID
+	default:
+		return ""
+	}
+}
+
+func runDeck() (restart bool) {
+	selectedViewID := restartWorkspaceStartupView()
 	defer func() {
 		if err := codexchat.Shutdown(); err != nil {
 			fmt.Fprintln(os.Stderr, "AgentDeck:", err)
+			restart = false
 		}
 	}()
 	// Initialize random seed
@@ -218,16 +252,21 @@ func main() {
 
 	// Main loop: selector -> view -> back to selector
 	for {
-		// Run Bubble Tea selector
-		selectedViewID := runSelector()
-
-		if selectedViewID != "" {
-			lastViewID = selectedViewID
-			if runView(selectedViewID) {
-				continue
-			}
+		if selectedViewID == "" {
+			selectedViewID = runSelector()
 		}
-		return
+		if selectedViewID == "" {
+			return false
+		}
+		lastViewID = selectedViewID
+		switch runView(selectedViewID) {
+		case returnToSelector:
+			selectedViewID = ""
+		case restartApplication:
+			return true
+		default:
+			return false
+		}
 	}
 }
 
@@ -247,8 +286,15 @@ func runSelector() string {
 	return m.selectedViewID
 }
 
-// runView runs a view with tcell and returns whether to continue (true = back to selector, false = quit)
-func runView(viewID string) bool {
+type viewResult uint8
+
+const (
+	exitApplication viewResult = iota
+	returnToSelector
+	restartApplication
+)
+
+func runView(viewID string) viewResult {
 	// Initialize tcell screen
 	raw, err := tcell.NewScreen()
 	if err != nil {
@@ -294,13 +340,13 @@ func runView(viewID string) bool {
 	if err != nil {
 		raw.Fini()
 		fmt.Printf("Error loading view: %v\n", err)
-		return false
+		return exitApplication
 	}
 
 	if err := view.Init(screen); err != nil {
 		raw.Fini()
 		fmt.Printf("Error initializing view: %v\n", err)
-		return false
+		return exitApplication
 	}
 
 	// View event loop
@@ -315,7 +361,7 @@ func runView(viewID string) bool {
 		ev := screen.PollEvent()
 		if ev == nil {
 			view.Cleanup()
-			return false
+			return exitApplication
 		}
 		var err error
 		if key, ok := ev.(*tcell.EventKey); ok && key.Key() == tcell.KeyCtrlC && viewID != codexchat.ViewID {
@@ -353,7 +399,7 @@ func runView(viewID string) bool {
 			if err := next.Init(screen); err != nil {
 				raw.Fini()
 				fmt.Printf("Error opening %s: %v\n", next.Metadata().ID, err)
-				return true
+				return returnToSelector
 			}
 			view = next
 			viewID = next.Metadata().ID
@@ -363,16 +409,19 @@ func runView(viewID string) bool {
 		}
 
 		if err != nil {
-			if err.Error() == "back" {
+			if errors.Is(err, codexchat.ErrRestartDeck) {
+				view.Cleanup()
+				return restartApplication
+			} else if err.Error() == "back" {
 				// Return to selector: close the split over the view first
 				closeOver(screen, view, menu)
 				view.Cleanup()
-				return true
+				return returnToSelector
 			} else if err.Error() == "quit" {
 				switch confirmExitOnScreen(screen, view) {
 				case exitConfirm:
 					view.Cleanup()
-					return false
+					return exitApplication
 				case exitWorkspace:
 					parents = nil
 					codexchat.FocusForExit()
@@ -381,11 +430,11 @@ func runView(viewID string) bool {
 						view, err = views.GetRegistry().Get(codexchat.ViewID)
 						if err != nil {
 							fmt.Printf("Error opening workspace: %v\n", err)
-							return true
+							return returnToSelector
 						}
 						if err := view.Init(screen); err != nil {
 							fmt.Printf("Error opening workspace: %v\n", err)
-							return true
+							return returnToSelector
 						}
 						viewID, lastViewID, menu = codexchat.ViewID, codexchat.ViewID, nil
 					}

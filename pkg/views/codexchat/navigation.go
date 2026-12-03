@@ -1,12 +1,137 @@
 package codexchat
 
 import (
+	"slices"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
 	visual "github.com/will-to-meaning/terminal_visuals"
 )
+
+type workspaceTabHit struct {
+	pane       *chat
+	start, end int
+}
+
+type workspacePaneHit struct {
+	pane *chat
+	paneBounds
+}
+
+func (v *workspaceView) tabAt(x, y int) *chat {
+	if y >= 1 && y < workspaceTop {
+		for _, hit := range v.tabHits {
+			if x >= hit.start && x < hit.end {
+				return hit.pane
+			}
+		}
+	}
+	return nil
+}
+
+func (v *workspaceView) paneAt(x, y int) *chat {
+	for _, hit := range v.paneHits {
+		if x >= hit.x && x < hit.x+hit.width && y >= hit.y && y < hit.y+hit.height {
+			return hit.pane
+		}
+	}
+	return nil
+}
+
+func (v *workspaceView) paneFocused(pane *chat) bool {
+	w := v.workspace
+	return pane != nil && !w.overview && w.active < len(w.tabs) && w.tabs[w.active] == pane
+}
+
+func (v *workspaceView) mouseFocusTarget(x, y int) *chat {
+	if tab := v.tabAt(x, y); tab != nil {
+		return tab
+	}
+	pane := v.paneAt(x, y)
+	if v.paneFocused(pane) {
+		return nil
+	}
+	return pane
+}
+
+func (v *workspaceView) handleContextMouse(event *tcell.EventMouse) bool {
+	wasDown := v.rightMouseDown
+	v.rightMouseDown = event.Buttons()&tcell.ButtonSecondary != 0
+	if !v.rightMouseDown {
+		return false
+	}
+	if wasDown || !v.visualizationMouse || v.tokenDetails || v.closingAll || v.paste != nil ||
+		v.selection.held || (v.menu.kind != menuNone && v.tabMenu == nil) {
+		return true
+	}
+	if v.tabMenu != nil {
+		v.closeMenu()
+	}
+	x, y := event.Position()
+	point := transcriptPoint{x, y}
+	pane := v.tabAt(x, y)
+	if pane == nil {
+		pane = v.paneAt(x, y)
+		if v.paneFocused(pane) && v.transcriptRowAt(point, true) != nil {
+			v.transcriptFlight = transcriptFlight{}
+			v.openTranscriptMenuAt(point)
+			return true
+		}
+	}
+	v.clearMouseSelection()
+	if index := slices.Index(v.workspace.tabs, pane); index >= 0 {
+		v.openMenu(menuRoot, 0)
+		v.fanPane = index
+		v.tabMenu = &workspaceTabMenu{at: point, pane: pane, pressed: -1}
+	}
+	return true
+}
+
+func (v *workspaceView) handleSessionMouse(event *tcell.EventMouse) bool {
+	if !v.visualizationMouse || v.menu.kind != menuNone || v.tokenDetails || v.closingAll || v.paste != nil {
+		return false
+	}
+	wasDown := v.leftMouseDown
+	v.leftMouseDown = event.Buttons()&tcell.Button1 != 0
+	x, y := event.Position()
+	if v.leftMouseDown {
+		if !wasDown && !v.selection.held {
+			v.pressedFocusPane = v.mouseFocusTarget(x, y)
+		}
+		return v.pressedFocusPane != nil
+	}
+	if v.pressedFocusPane == nil {
+		return false
+	}
+	pane := v.pressedFocusPane
+	v.pressedFocusPane = nil
+	if event.Buttons() == tcell.ButtonNone && pane == v.mouseFocusTarget(x, y) {
+		if index := slices.Index(v.workspace.tabs, pane); index >= 0 {
+			v.selectTabFromMouse(index)
+		}
+	}
+	return true
+}
+
+func (v *workspaceView) selectTabFromMouse(index int) {
+	v.clearMouseSelection()
+	v.focusTab(index)
+}
+
+func (v *workspaceView) clearMouseSelection() {
+	v.flushBufferedDraft()
+	v.selection = transcriptSelection{}
+	v.transcriptFlight = transcriptFlight{}
+	v.message = ""
+	v.ctrlHintReady = false
+	v.ctrlLastInput = time.Now()
+}
+
+func (v *workspaceView) focusTab(index int) {
+	v.workspace.active, v.workspace.overview = index, false
+	v.focusSince = time.Now()
+}
 
 const (
 	ctrlPollInterval = 50 * time.Millisecond
@@ -62,15 +187,13 @@ func isArrow(key tcell.Key) bool {
 func (v *workspaceView) moveDirectional(key tcell.Key) {
 	w := v.workspace
 	if w.sidebar {
-		w.active = sidebarTarget(w.active, len(w.tabs), key)
-		v.focusSince = time.Now()
+		v.focusTab(sidebarTarget(w.active, len(w.tabs), key))
 		return
 	}
 	width, height := v.screen.Size()
 	panes, start := arrangePanes(paneBounds{width: width, height: height - workspaceTop - 1}, len(w.tabs), w.active, w.split)
 	target := directionTarget(panes, start, w.active, len(w.tabs), key)
-	w.active, w.overview = target, false
-	v.focusSince = time.Now()
+	v.focusTab(target)
 }
 
 func sidebarTarget(active, count int, key tcell.Key) int {

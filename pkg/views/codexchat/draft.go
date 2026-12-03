@@ -13,22 +13,29 @@ import (
 type draftLine struct{ start, end int }
 
 func (c *chat) draftLines() ([]draftLine, int) {
+	return draftLines(c.draft, c.cursor)
+}
+
+func draftLines(draft []rune, cursor int) ([]draftLine, int) {
 	var lines []draftLine
 	start, row := 0, 0
-	for i, r := range c.draft {
+	for i, r := range draft {
 		if r != '\n' {
 			continue
 		}
 		lines = append(lines, draftLine{start, i})
 		start = i + 1
-		if start <= c.cursor {
+		if start <= cursor {
 			row++
 		}
 	}
-	return append(lines, draftLine{start, len(c.draft)}), row
+	return append(lines, draftLine{start, len(draft)}), row
 }
 
 func (c *chat) insertDraft(text ...rune) {
+	if len(text) > 0 {
+		c.draftTransfer = nil
+	}
 	c.draft = slices.Insert(c.draft, c.cursor, text...)
 	c.cursor += len(text)
 }
@@ -154,6 +161,12 @@ func (v *workspaceView) bufferDraftKey(event *tcell.EventKey) bool {
 	if v.screen == nil {
 		return false
 	}
+	// In Enter-to-send mode a lone Enter is a command. Keep newlines in
+	// unmarked paste bursts and let bracketed paste follow its own path.
+	if event.Key() == tcell.KeyEnter && v.workspace.chatAppearance["compose"] == "enter" &&
+		(v.bufferedDraft == nil || len(v.bufferedDraft.text) < 2) {
+		return false
+	}
 	switch event.Key() {
 	case tcell.KeyRune, tcell.KeyEnter:
 		if event.Modifiers()&^tcell.ModShift != 0 {
@@ -206,9 +219,13 @@ type draftLayout struct {
 }
 
 func (c *chat) layoutDraft(width, height int) draftLayout {
+	return layoutDraft(c.draft, c.cursor, width, height)
+}
+
+func layoutDraft(draft []rune, cursor, width, height int) draftLayout {
 	limit := max(1, height/2)
-	lines, cursorRow := c.draftLines()
-	if c.cursor == len(c.draft) {
+	lines, cursorRow := draftLines(draft, cursor)
+	if cursor == len(draft) {
 		available := max(1, width-7)
 		projected := len(lines)
 		for _, line := range lines {
@@ -216,7 +233,7 @@ func (c *chat) layoutDraft(width, height int) draftLayout {
 				break
 			}
 			if (line.end-line.start)*4 > available {
-				cells := textwidth.StringWidth(displayDraft(c.draft[line.start:line.end]))
+				cells := textwidth.StringWidth(displayDraft(draft[line.start:line.end]))
 				projected += max(0, (cells-1)/available)
 			}
 		}
@@ -228,20 +245,26 @@ func (c *chat) layoutDraft(width, height int) draftLayout {
 }
 
 func (c *chat) renderCompactDraft(width, y int) {
-	firstEnd := min(len(c.draft), 2*width)
-	if newline := slices.Index(c.draft[:firstEnd], '\n'); newline >= 0 {
+	draft, _, transfer, now := c.renderingDraft()
+	firstEnd := min(len(draft), 2*width)
+	if newline := slices.Index(draft[:firstEnd], '\n'); newline >= 0 {
 		firstEnd = newline
 	}
-	tailStart := len(c.draft)
-	for tailStart > max(0, len(c.draft)-2*width) && c.draft[tailStart-1] != '\n' {
+	tailStart := len(draft)
+	for tailStart > max(0, len(draft)-2*width) && draft[tailStart-1] != '\n' {
 		tailStart--
 	}
-	c.renderInput(width, y, 3, []draftLine{{0, firstEnd}, {}, {tailStart, len(c.draft)}}, 2)
-	summary := fmt.Sprintf(local("… %d characters · ← Edit", "… 共 %d 字符 · ← 编辑"), len(c.draft))
-	c.draw(5, y+1, width-7, summary, chartDim)
+	c.renderInput(width, y, 3, []draftLine{{0, firstEnd}, {}, {tailStart, len(draft)}}, 2)
+	summary := fmt.Sprintf(local("… %d characters · ← Edit", "… 共 %d 字符 · ← 编辑"), len(draft))
+	style := chartDim
+	if transfer != nil {
+		style = fadeTextStyle(style, 1-transfer.progress(0, now))
+	}
+	c.draw(5, y+1, width-7, summary, style)
 }
 
 func (c *chat) renderInput(width, y, rows int, lines []draftLine, cursorRow int) {
+	draft, cursor, transfer, now := c.renderingDraft()
 	available := width - 7
 	first := min(max(cursorRow-rows+1, 0), len(lines)-rows)
 	bg := ink.Surface
@@ -259,19 +282,27 @@ func (c *chat) renderInput(width, y, rows int, lines []draftLine, cursorRow int)
 		start := line.start
 		if index == cursorRow {
 			cursorX := 0
-			start = c.cursor
+			start = cursor
+			// In a compact draft the displayed tail starts after earlier lines.
+			start = min(start, line.end)
 			for start > line.start {
-				cells := textwidth.StringWidth(displayDraft(c.draft[start-1 : start]))
+				cells := textwidth.StringWidth(displayDraft(draft[start-1 : start]))
 				if cursorX+cells >= available {
 					break
 				}
 				cursorX += cells
 				start--
 			}
-			if c.ready {
+			if c.ready && transfer == nil {
 				c.screen.ShowCursor(5+cursorX, y+i)
 			}
 		}
-		c.draw(5, y+i, available, displayDraft(c.draft[start:min(line.end, start+2*available)]), style)
+		text := draft[start:min(line.end, start+2*available)]
+		if transfer == nil {
+			c.draw(5, y+i, available, displayDraft(text), style)
+		} else {
+			offset := len(string(draft[:start]))
+			c.drawDraftTransfer(5, y+i, available, string(text), offset, style, transfer, now, true)
+		}
 	}
 }

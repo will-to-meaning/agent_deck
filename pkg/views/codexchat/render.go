@@ -2,6 +2,7 @@ package codexchat
 
 import (
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/gdamore/tcell/v2"
@@ -22,7 +23,8 @@ func (c *chat) render() {
 		c.renderPrompt(width, height)
 		return
 	}
-	draft := c.layoutDraft(width, height)
+	draftText, cursor, _, _ := c.renderingDraft()
+	draft := layoutDraft(draftText, cursor, width, height)
 	inputTop := height - 2 - draft.rows
 	transcriptBottom := inputTop - 1
 	if len(c.draftReferences) > 0 {
@@ -54,7 +56,11 @@ func (c *chat) render() {
 	if pane, ok := c.screen.(*paneScreen); ok && !pane.focused {
 		return
 	}
-	hint := c.stopHint() + local(" · Enter Newline · Ctrl+Enter Send · Shift+Tab Mode", " · Enter 换行 · Ctrl+Enter 发送 · Shift+Tab 模式")
+	keys := local(" · Enter Newline · Ctrl+Enter Send", " · Enter 换行 · Ctrl+Enter 发送")
+	if c.chatAppearance()["compose"] == "enter" {
+		keys = local(" · Enter Send · Shift+Enter Newline", " · Enter 发送 · Shift+Enter 换行")
+	}
+	hint := c.stopHint() + keys + local(" · Shift+Tab Mode", " · Shift+Tab 模式")
 	if c.showToolCalls {
 		if c.showTools {
 			hint += local(" · F2 Hide tool details", " · F2 收起工具详情")
@@ -86,28 +92,79 @@ func (c *chat) canExpandTokenChart(width, height int) bool {
 }
 
 func (c *chat) renderTranscript(top, bottom, width int) {
+	if bottom <= top {
+		return
+	}
+	pane, _ := c.screen.(*paneScreen)
+	_, _, transfer, transferFrame := c.renderingDraft()
+	thinking := c.showThinking() && transfer == nil
+	if c.reservesThinkingLine() {
+		bottom--
+		paintRow(c.screen, 2, bottom, width-4, baseStyle)
+		if thinking && c.scroll == 0 {
+			c.drawThinking(2, bottom, width-4, pane)
+		}
+	}
 	visible := bottom - top
 	if visible <= 0 {
 		return
 	}
 	if len(c.items) == 0 {
+		if thinking {
+			return
+		}
 		c.draw(2, top, width-4, local("Send a message to start the conversation.", "发送消息开始对话。"), chartDim)
 		return
 	}
 	type renderedRow struct {
 		transcriptRow
-		message *transcriptMessage
+		message     *transcriptMessage
+		reveals     []messageReveal
+		sending     bool
+		draftOffset int
+		spacer      bool
 	}
+	appearance := c.chatAppearance()
+	spaced := appearance["density"] == "comfortable"
 	var rows []renderedRow
 	for i := len(c.items) - 1; i >= 0 && (c.revealTool || len(rows) < visible+c.scroll); i-- {
 		entry := c.items[i]
+		var reveals []messageReveal
+		if entry.Type == "agentMessage" && pane != nil && !pane.transcriptFrameAt.IsZero() {
+			if playback := c.codexPlayback[entry.ID]; playback != nil {
+				entry.Text = playback.displayText(entry.Text)
+				if entry.Text == "" && entry.Delivery != "async" {
+					continue
+				}
+				reveals = playback.spans
+			}
+		}
+		if thinking && entry.Type == "agentMessage" && entry.Text == "" && entry.Delivery != "async" {
+			continue
+		}
 		if entry.isToolCall() && !c.showToolCalls {
 			continue
 		}
 		lines := c.transcriptRows(entry, width-4)
 		message := newTranscriptMessage(entry, lines)
+		sending, draftOffset := false, 0
+		if transfer != nil && transfer.itemID != "" && transfer.itemID == entry.ID {
+			_, text, _ := c.formatItem(entry, width-4)
+			sending = strings.HasSuffix(text, transfer.text)
+			draftOffset = len(text) - len(transfer.text)
+		}
+		if spaced && len(rows) > 0 {
+			rows = append(rows, renderedRow{spacer: true})
+		}
 		for j := len(lines) - 1; j >= 0; j-- {
-			rows = append(rows, renderedRow{lines[j], message})
+			rows = append(rows, renderedRow{transcriptRow: lines[j], message: message, reveals: reveals,
+				sending: sending, draftOffset: draftOffset})
+		}
+		if startsTranscriptTimeGroup(c.items[:i], entry) {
+			stamp := formatChatTime(entry.at, appearance["clock"])
+			rows = append(rows, renderedRow{transcriptRow: transcriptRow{
+				x: max(0, (width-4-textwidth.StringWidth(stamp))/2), text: stamp, style: chartDim,
+			}})
 		}
 		if c.revealTool && entry.isToolCall() {
 			c.scroll = max(len(rows)-visible, 0)
@@ -119,19 +176,51 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	end := min(len(rows), c.scroll+visible)
 	for i := end - 1; i >= c.scroll; i-- {
 		row := rows[i]
+		if row.spacer || row.message == nil && i == c.scroll {
+			continue
+		}
 		y := top + end - 1 - i
 		if frame := row.bubble; frame != nil && !row.border {
 			left := 2 + frame.x
-			paintRow(c.screen, left+1, y, frame.width-2, frame.fill)
-			c.draw(left, y, 1, "│", frame.edge)
-			c.draw(left+frame.width-1, y, 1, "│", frame.edge)
+			if frame.noBorder {
+				paintRow(c.screen, left, y, frame.width, frame.fill)
+			} else {
+				paintRow(c.screen, left+1, y, frame.width-2, frame.fill)
+				c.draw(left, y, 1, "│", frame.edge)
+				c.draw(left+frame.width-1, y, 1, "│", frame.edge)
+			}
 		}
 		x := 2 + row.x
-		c.draw(x, y, width-x-2, row.text, row.style)
-		if pane, ok := c.screen.(*paneScreen); ok && pane.addTranscriptRow != nil && pane.contains(x, y) {
+		if row.sending && row.source != "" {
+			c.drawDraftTransfer(x, y, width-x-2, row.source, row.textOffset-row.draftOffset, row.style, transfer, transferFrame, false)
+		} else if len(row.reveals) > 0 && row.source != "" {
+			c.drawRevealingText(x, y, width-x-2, row.transcriptRow, row.reveals, pane.transcriptFrameAt)
+		} else {
+			c.draw(x, y, width-x-2, row.text, row.style)
+		}
+		if row.message != nil && pane != nil && pane.addTranscriptRow != nil && pane.contains(x, y) {
 			pane.addTranscriptRow(pane.x+x, pane.y+y, row.transcriptRow, row.message)
 		}
 	}
+}
+
+func startsTranscriptTimeGroup(previous []item, current item) bool {
+	if !hasTranscriptTime(current) {
+		return false
+	}
+	for i := len(previous) - 1; i >= 0; i-- {
+		if hasTranscriptTime(previous[i]) {
+			return current.at.Sub(previous[i].at) >= 5*time.Minute
+		}
+	}
+	return true
+}
+
+func hasTranscriptTime(entry item) bool {
+	if entry.at.IsZero() || entry.isToolCall() {
+		return false
+	}
+	return entry.Type != "agentMessage" || strings.TrimSpace(entry.Text) != "" || len(entry.Questions) != 0
 }
 
 func (c *chat) formatItem(entry item, width int) (label, message string, style tcell.Style) {
@@ -213,17 +302,28 @@ func wrap(text string, width int) []string {
 }
 
 func wrapRows(text string, width int, emit func(line string, continuation bool)) {
-	for _, line := range strings.Split(text, "\n") {
-		line = cleanLine(strings.TrimSuffix(line, "\r"))
+	wrapSourceRows(text, width, func(line string, _ int, continuation bool) {
+		emit(cleanLine(line), continuation)
+	})
+}
+
+func wrapSourceRows(text string, width int, emit func(line string, offset int, continuation bool)) {
+	offset := 0
+	for raw := range strings.SplitSeq(text, "\n") {
+		line := strings.TrimSuffix(raw, "\r")
 		start, used := 0, 0
 		for i, r := range line {
+			if unicode.IsControl(r) {
+				r = ' '
+			}
 			cells := textwidth.StringWidth(string(r))
 			if used+cells > width && i > start {
-				emit(line[start:i], start != 0)
+				emit(line[start:i], offset+start, start != 0)
 				start, used = i, 0
 			}
 			used += cells
 		}
-		emit(line[start:], start != 0)
+		emit(line[start:], offset+start, start != 0)
+		offset += len(raw) + 1
 	}
 }

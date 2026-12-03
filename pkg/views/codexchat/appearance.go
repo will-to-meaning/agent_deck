@@ -59,9 +59,11 @@ func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 		if !v.workspace.motionOff {
 			delay = min(delay, 30*time.Millisecond)
 		}
+	case v.restoring != nil:
+		delay = 16 * time.Millisecond
 	case v.workspace.motionOff:
 		// Only refresh the clock when animations are disabled.
-	case v.transcriptFlight.active(now):
+	case v.transcriptAnimating || v.transcriptFlight.active(now) || v.tabMenu != nil && v.tabMenu.flight.active(now):
 		delay = 16 * time.Millisecond
 	case v.ctrlHintReady && len(v.workspace.tabs) > 1 && v.menu.kind == menuNone && !v.closingAll:
 		delay = 40 * time.Millisecond
@@ -138,6 +140,10 @@ func (v *workspaceView) elapsed() time.Duration {
 func (v *workspaceView) renderEmpty(width, height int, elapsed time.Duration, now time.Time) {
 	screen := v.screen
 	v.renderWorkspaceHeader(width, local("Agent Workspace", "Agent 工作区"), "", "")
+	if v.restoring != nil {
+		v.renderWorkspaceFooter(width, height-1, local("Opening windows…", "正在逐个打开窗口…"), now)
+		return
+	}
 	w := min(54, width-6)
 	x, y := (width-w)/2, (height-5)/2
 	visual.Starfield(width-4, height-5, min(80, width*height/35), 37, elapsed, func(point visual.Speck) {

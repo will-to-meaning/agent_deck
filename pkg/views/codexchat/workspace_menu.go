@@ -2,6 +2,7 @@ package codexchat
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
+	"github.com/kira-peter/agent_deck/pkg/i18n"
 	"github.com/kira-peter/agent_deck/pkg/views"
 	visual "github.com/will-to-meaning/terminal_visuals"
 )
@@ -45,6 +47,9 @@ const (
 	menuMode
 	menuAutoApprove
 	menuToolCalls
+	menuChatAppearance
+	menuChatChoice
+	menuLanguage
 )
 
 const (
@@ -55,27 +60,49 @@ const (
 	rootRestart
 	rootClose
 	rootMode
-	rootToolCalls
+	rootChatAppearance
+	rootLanguage
 	rootTokenChart
 	rootAutoApprove
 	rootCloseAll
+	rootRestartDeck
 )
 
 type workspaceMenu struct {
-	kind      menuKind
-	list      visual.OptionList
-	wrap      visual.FanWrap
-	allModels bool
-	window    int
-	input     []rune
-	flashAt   time.Time
-	openedAt  time.Time
-	notice    string
+	kind        menuKind
+	list        visual.OptionList
+	wrap        visual.FanWrap
+	allModels   bool
+	window      int
+	input       []rune
+	flashAt     time.Time
+	openedAt    time.Time
+	notice      string
+	chatSetting int
 }
 
 type menuRow struct {
 	label, detail string
 	disabled      bool
+	swatch        visual.RGB
+}
+
+var workspaceLanguages = []struct {
+	id    i18n.Language
+	label string
+}{
+	{i18n.LanguageEnglish, "English"},
+	{i18n.LanguageChinese, "简体中文"},
+}
+
+func workspaceLanguageSelected() int {
+	current := i18n.GetManager().GetCurrent()
+	for i, choice := range workspaceLanguages {
+		if choice.id == current {
+			return i
+		}
+	}
+	return 0
 }
 
 func (c *chat) busy() bool { return c.working || len(c.prompts) != 0 }
@@ -142,8 +169,28 @@ func (v *workspaceView) openMenu(kind menuKind, selected int) {
 
 func (v *workspaceView) pushMenu(kind menuKind, selected int) {
 	_, rows := v.menuRows()
+	if v.tabMenu != nil && v.menu.kind == menuRoot {
+		v.pinTabMenuRoot()
+	}
 	v.fanTrail = append(v.fanTrail, fanParent{menu: v.menu, rows: rows})
 	v.openMenu(kind, selected)
+}
+
+func (v *workspaceView) finishMenuChoice() {
+	if v.tabMenu == nil {
+		v.closeMenu()
+		return
+	}
+	for v.menu.kind != menuRoot {
+		v.popMenu()
+	}
+}
+
+func (v *workspaceView) menuTarget() int {
+	if v.fanPane >= 0 && v.fanPane < len(v.workspace.tabs) {
+		return v.fanPane
+	}
+	return v.workspace.active
 }
 
 func (v *workspaceView) popMenu() {
@@ -165,14 +212,18 @@ func (v *workspaceView) restoreTheme() {
 
 func (v *workspaceView) closeMenu() {
 	v.restoreTheme()
-	if v.menu.kind == menuRoot && !v.workspace.motionOff {
+	if v.menu.kind == menuRoot && v.tabMenu == nil && !v.workspace.motionOff {
 		v.fanClosedAt, v.fanClosedSelection = time.Now(), v.menu.list.Selected
 	}
+	v.tabMenu = nil
 	v.menu = workspaceMenu{}
 	v.fanTrail = nil
 }
 
 func (v *workspaceView) previewWindow() int {
+	if v.tabMenu != nil {
+		return -1
+	}
 	var index int
 	switch v.menu.kind {
 	case menuCloseWindow:
@@ -193,6 +244,43 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 	switch v.menu.kind {
 	case menuRoot:
 		return local("Workspace options", "工作区选项"), v.rootMenuRows()
+	case menuChatAppearance:
+		values := w.chatAppearance
+		rows := make([]menuRow, 0, len(chatSettings)+1)
+		for _, setting := range chatSettings {
+			choice := setting.choices[setting.selected(values)]
+			rows = append(rows, menuRow{label: setting.label(), detail: choice.label(), swatch: setting.swatch(choice)})
+		}
+		details := menuRow{label: local("Show details", "显示细节"), disabled: v.fanPane < 0}
+		if !details.disabled {
+			c := w.tabs[v.fanPane]
+			c.mu.Lock()
+			details.detail = local("Off", "关")
+			if c.showToolCalls {
+				details.detail = local("On", "开")
+			}
+			c.mu.Unlock()
+		}
+		return local("Chat appearance", "聊天界面"), append(rows, details)
+	case menuChatChoice:
+		setting := chatSettings[v.menu.chatSetting]
+		rows := make([]menuRow, len(setting.choices))
+		saved := setting.selected(w.chatAppearance)
+		for i, choice := range setting.choices {
+			rows[i].label = choice.label()
+			rows[i].swatch = setting.swatch(choice)
+			if i == saved {
+				rows[i].detail = "✓"
+			}
+		}
+		return setting.label(), rows
+	case menuLanguage:
+		rows := make([]menuRow, len(workspaceLanguages))
+		for i, choice := range workspaceLanguages {
+			rows[i].label = choice.label
+		}
+		rows[workspaceLanguageSelected()].detail = "✓"
+		return local("Language", "语言"), rows
 	case menuMode:
 		var rows []menuRow
 		for _, mode := range w.tabs[v.fanPane].availableModes() {
@@ -219,7 +307,7 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 	case menuTheme:
 		var rows []menuRow
 		for _, theme := range visual.Themes() {
-			row := menuRow{label: themeName(theme.ID)}
+			row := menuRow{label: themeName(theme.ID), swatch: visual.PaletteFor(theme.ID).Accent}
 			if v.themeBefore == theme.ID {
 				row.detail = "✓"
 			}
@@ -235,7 +323,7 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 			status := c.status().text
 			blocked := c.busy()
 			c.mu.Unlock()
-			rows = append(rows, menuRow{fmt.Sprintf("%d  %s", i+1, filepath.Base(c.project)), status, blocked})
+			rows = append(rows, menuRow{label: fmt.Sprintf("%d  %s", i+1, filepath.Base(c.project)), detail: status, disabled: blocked})
 		}
 		return local("Close window", "关闭窗口"), rows
 	case menuModel, menuModelText:
@@ -272,12 +360,12 @@ func (v *workspaceView) opensSubmenu() bool {
 	switch v.menu.kind {
 	case menuRoot:
 		switch v.menu.list.Selected {
-		case rootTheme, rootModel, rootMode, rootAutoApprove, rootToolCalls:
+		case rootTheme, rootModel, rootMode, rootAutoApprove, rootChatAppearance, rootLanguage:
 			return true
 		case rootClose:
 			return v.fanPane < 0
 		}
-	case menuModelScope:
+	case menuModelScope, menuChatAppearance:
 		return true
 	case menuModel:
 		return v.menu.list.Selected == 0
@@ -366,7 +454,9 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				switch {
 				case i == rootCloseAll:
 					m.notice = closeAllBlocked()
-				case len(w.tabs) > 0 && (i == rootAutoApprove || i == rootToolCalls || i == rootRestart && v.fanPane < 0):
+				case i == rootRestartDeck:
+					m.notice = local("Finish active turns or forms before restarting Deck.", "请先结束正在运行的任务或处理待填写的表单，再重启 Deck。")
+				case len(w.tabs) > 0 && (i == rootAutoApprove || i == rootRestart && v.fanPane < 0):
 					m.notice = local("Focus a window with F4 or F5.", "请按 F4 或 F5 选中一个窗口。")
 				case i == rootRestart && len(w.tabs) > 0:
 					m.notice = local("This window cannot be restarted right now.", "当前窗口暂时无法重启。")
@@ -391,10 +481,10 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				home, kind := source.Dir(), source.Kind()
 				v.returnPane, v.returnOverview = nil, w.overview
 				if len(w.tabs) > 0 {
-					active := w.tabs[w.active]
-					v.returnPane = active
-					if active.home != "" {
-						home, kind = active.home, active.agentKind()
+					v.returnPane = w.tabs[w.active]
+					target := w.tabs[v.menuTarget()]
+					if target.home != "" {
+						home, kind = target.home, target.agentKind()
 					}
 				}
 				if i == rootProjects {
@@ -402,7 +492,11 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				}
 				return SessionPageRequest{Home: home, Kind: kind, ReturnTo: v}
 			case rootRestart:
+				active, overview := w.active, w.overview
 				if w.restart(v.fanPane) {
+					if v.tabMenu != nil {
+						w.active, w.overview = active, overview
+					}
 					v.closeMenu()
 					v.focusSince = time.Now()
 				} else {
@@ -423,15 +517,10 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				}
 				c.mu.Unlock()
 				v.pushMenu(menuAutoApprove, selected)
-			case rootToolCalls:
-				c := w.tabs[v.fanPane]
-				c.mu.Lock()
-				selected := 0
-				if c.showToolCalls {
-					selected = 1
-				}
-				c.mu.Unlock()
-				v.pushMenu(menuToolCalls, selected)
+			case rootChatAppearance:
+				v.pushMenu(menuChatAppearance, 0)
+			case rootLanguage:
+				v.pushMenu(menuLanguage, workspaceLanguageSelected())
 			case rootMode:
 				c := w.tabs[v.fanPane]
 				c.mu.Lock()
@@ -439,8 +528,12 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				c.mu.Unlock()
 				v.pushMenu(menuMode, max(0, selected))
 			case rootTokenChart:
+				index := v.menuTarget()
 				v.closeMenu()
-				v.toggleTokenChart()
+				v.toggleTokenChart(index)
+			case rootRestartDeck:
+				v.closeMenu()
+				return ErrRestartDeck
 			case rootCloseAll:
 				w.beforeCloseAll = w.snapshot()
 				v.closeMenu()
@@ -460,13 +553,59 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			c.mu.Lock()
 			c.setToolCalls(i == 1)
 			c.mu.Unlock()
-			v.closeMenu()
+			v.popMenu()
+		case menuChatAppearance:
+			if i == len(chatSettings) {
+				c := w.tabs[v.fanPane]
+				c.mu.Lock()
+				visible := c.showToolCalls
+				c.mu.Unlock()
+				selected := 0
+				if visible {
+					selected = 1
+				}
+				v.pushMenu(menuToolCalls, selected)
+				return nil
+			}
+			v.pushMenu(menuChatChoice, chatSettings[i].selected(w.chatAppearance))
+			v.menu.chatSetting = i
+		case menuChatChoice:
+			setting := chatSettings[m.chatSetting]
+			value := setting.choices[i].id
+			values := maps.Clone(w.chatAppearance)
+			if values == nil {
+				values = make(map[string]string)
+			}
+			if value == "" {
+				delete(values, setting.key)
+			} else {
+				values[setting.key] = value
+			}
+			if err := core.GetConfig().SetWorkspaceChat(values); err != nil {
+				m.notice = err.Error()
+				return nil
+			}
+			w.chatAppearance = values
+			v.popMenu()
+		case menuLanguage:
+			language := workspaceLanguages[i].id
+			if err := core.GetConfig().SetLanguage(string(language)); err != nil {
+				m.notice = err.Error()
+				return nil
+			}
+			i18n.GetManager().SetLanguage(language)
+			v.popMenu()
+			if v.tabMenu != nil {
+				v.tabMenu.root = tabMenuLayout{}
+				v.tabMenu.flight = transcriptFlight{}
+				v.tabMenu.animated = menuRoot
+			}
 		case menuMode:
 			c := w.tabs[v.fanPane]
 			c.mu.Lock()
 			c.modeOverride = c.availableModes()[i]
 			c.mu.Unlock()
-			v.closeMenu()
+			v.finishMenuChoice()
 		case menuTheme:
 			id := visual.Themes()[i].ID
 			applyTheme(id)
@@ -476,7 +615,8 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			}
 			v.popMenu()
 		case menuModelScope:
-			c := w.tabs[w.active]
+			index := v.menuTarget()
+			c := w.tabs[index]
 			c.mu.Lock()
 			if c.ready && c.server != nil && len(c.models) == 0 {
 				params := map[string]any{"limit": 100}
@@ -487,7 +627,7 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			}
 			c.mu.Unlock()
 			v.pushMenu(menuModel, 0)
-			v.menu.window = w.active
+			v.menu.window = index
 			v.menu.allModels = i == 1
 		case menuModel:
 			if i == 0 {
@@ -509,7 +649,7 @@ func (v *workspaceView) stageModel(index int, id string) {
 	w := v.workspace
 	active, overview := w.active, w.overview
 	all := v.menu.allModels
-	v.closeMenu()
+	v.finishMenuChoice()
 	deferred := 0
 	for i, c := range w.tabs {
 		if !all && i != index {
@@ -524,6 +664,9 @@ func (v *workspaceView) stageModel(index int, id string) {
 		}
 	}
 	w.active, w.overview = active, overview
+	if v.tabMenu != nil {
+		v.tabMenu.pane = w.tabs[v.fanPane]
+	}
 	if deferred > 0 {
 		v.modelToast = fmt.Sprintf(local("%d window(s): model applies on restart", "%d 个窗口将在下次重启时应用新模型"), deferred)
 		v.modelToastUntil = time.Now().Add(time.Second)

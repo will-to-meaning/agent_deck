@@ -586,7 +586,7 @@ func (cx *CodexDir) GetSessionMessages(s Session, maxMessages int) ([]SessionMes
 		if text == "" || (p.Role == "user" && isCodexInjected(text)) {
 			continue
 		}
-		m := SessionMessage{Role: p.Role, Content: text}
+		m := SessionMessage{ID: p.ID, Role: p.Role, Content: text}
 		m.Time, _ = time.Parse(time.RFC3339Nano, line.Timestamp)
 		msgs = append(msgs, m)
 	}

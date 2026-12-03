@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,11 +21,13 @@ type Config struct {
 
 // DisplayConfig contains display-related settings
 type DisplayConfig struct {
-	Fullscreen     *bool  `json:"fullscreen,omitempty"`
-	WorkspaceTheme string `json:"workspaceTheme,omitempty"`
-	DateFormat     string `json:"dateFormat"`   // "relative" or "absolute"
-	SizeUnit       string `json:"sizeUnit"`     // "auto", "KB", "MB"
-	ItemsPerPage   int    `json:"itemsPerPage"` // Number of items per page in lists
+	Fullscreen      *bool             `json:"fullscreen,omitempty"`
+	TerminalMonitor string            `json:"terminalMonitor,omitempty"`
+	WorkspaceTheme  string            `json:"workspaceTheme,omitempty"`
+	WorkspaceChat   map[string]string `json:"workspaceChat,omitempty"`
+	DateFormat      string            `json:"dateFormat"`   // "relative" or "absolute"
+	SizeUnit        string            `json:"sizeUnit"`     // "auto", "KB", "MB"
+	ItemsPerPage    int               `json:"itemsPerPage"` // Number of items per page in lists
 }
 
 var (
@@ -182,7 +185,10 @@ func LoadConfig() (*Config, error) {
 func (c *Config) Save() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.saveLocked()
+}
 
+func (c *Config) saveLocked() error {
 	configDir := GetConfigDir()
 
 	// Create config directory if it doesn't exist
@@ -201,13 +207,29 @@ func (c *Config) Save() error {
 	return os.WriteFile(configPath, data, 0644)
 }
 
+func (c *Config) SetWorkspaceChat(values map[string]string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous := c.Display.WorkspaceChat
+	c.Display.WorkspaceChat = maps.Clone(values)
+	if err := c.saveLocked(); err != nil {
+		c.Display.WorkspaceChat = previous
+		return err
+	}
+	return nil
+}
+
 // SetLanguage sets the language and saves the configuration
 func (c *Config) SetLanguage(lang string) error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous := c.Language
 	c.Language = lang
-	c.mu.Unlock()
-
-	return c.Save()
+	if err := c.saveLocked(); err != nil {
+		c.Language = previous
+		return err
+	}
+	return nil
 }
 
 // SetClaudeDir sets the Claude directory path and saves the configuration
@@ -223,7 +245,9 @@ func (c *Config) SetClaudeDir(dir string) error {
 func (c *Config) GetDisplay() DisplayConfig {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.Display
+	display := c.Display
+	display.WorkspaceChat = maps.Clone(display.WorkspaceChat)
+	return display
 }
 
 // UpdateDisplay applies fn to the display options and saves the configuration

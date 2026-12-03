@@ -41,7 +41,6 @@ type transcriptSelection struct {
 	start, end    transcriptPoint
 	menuAt        transcriptPoint
 	held, dragged bool
-	rightHeld     bool
 	text          string
 	message       *transcriptMessage
 	glyphs        []transcriptGlyph
@@ -160,14 +159,6 @@ func (v *workspaceView) handleTranscriptMouse(event *tcell.EventMouse) transcrip
 	point := transcriptPoint{x, y}
 	s := &v.selection
 	buttons := event.Buttons()
-	if buttons&tcell.ButtonSecondary != 0 {
-		if !s.rightHeld {
-			v.openTranscriptMenuAt(point)
-			s.rightHeld = true
-		}
-		return transcriptNoAction
-	}
-	s.rightHeld = false
 	menu := s.menu()
 	if buttons&tcell.ButtonPrimary != 0 {
 		if s.held {

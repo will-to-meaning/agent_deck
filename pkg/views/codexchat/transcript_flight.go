@@ -21,6 +21,7 @@ type transcriptParticle struct {
 	origin, target  transcriptPoint
 	scatter         transcriptPoint
 	color           visual.RGB
+	swatch          visual.RGB
 	delay, duration time.Duration
 	overshoot       bool
 	spiral          float64
@@ -55,27 +56,10 @@ func (v *workspaceView) startTranscriptMenuAssembly() {
 		return
 	}
 	f := transcriptFlight{started: time.Now(), assembling: true, menuBounds: menu.bounds}
-	origin := transcriptOffscreenCorner(width, height, menu.bounds.width)
-	const partCount = 7
-	lanes := rand.Perm(partCount)
-	overshootCount := 2 + rand.IntN(2)
-	// A randomly chosen middle pair lands within the same frame or one frame apart.
-	paired := 2 + rand.IntN(partCount-4)
-	pairGap := time.Duration(rand.IntN(2)) * 14 * time.Millisecond
 	addPart := func(lines []string, x, y int, color visual.RGB, delay, arrival time.Duration, border bool) {
-		index := len(f.parts)
-		lane := lanes[index]
-		if index == paired {
-			previous := f.parts[index-1]
-			delay = previous.delay + pairGap
-			arrival = previous.delay + previous.duration + pairGap
-		}
 		f.add(transcriptParticle{
-			lines: lines, color: color, target: transcriptPoint{x, y}, origin: origin,
-			scatter: transcriptPoint{(lane-3)*7 + rand.IntN(7) - 3, (3-lane)*3 + rand.IntN(5) - 2},
-			delay:   delay, duration: arrival - delay, border: border,
-			overshoot: lane < overshootCount,
-			spiral:    2 * math.Pi * float64(lane+1) / partCount,
+			lines: lines, color: color, target: transcriptPoint{x, y},
+			delay: delay, duration: arrival - delay, border: border,
 		})
 	}
 	b, rows := menu.bounds, menu.borderRows()
@@ -94,7 +78,31 @@ func (v *workspaceView) startTranscriptMenuAssembly() {
 		arrival := transcriptMenuDuration - time.Duration(1-i)*65*time.Millisecond
 		addPart([]string{item.label}, item.x, item.y, color, delay, arrival, false)
 	}
+	f.assemble(width, height)
 	v.transcriptFlight = f
+}
+
+func (f *transcriptFlight) assemble(width, height int) {
+	origin := transcriptOffscreenCorner(width, height, f.menuBounds.width)
+	count := len(f.parts)
+	lanes := rand.Perm(count)
+	overshoots := 2 + rand.IntN(2)
+	paired := 2 + rand.IntN(count-4)
+	pairGap := time.Duration(rand.IntN(2)) * 14 * time.Millisecond
+	for i := range f.parts {
+		part := &f.parts[i]
+		lane := lanes[i]
+		bend := 6*lane/(count-1) - 3
+		part.origin = origin
+		part.scatter = transcriptPoint{bend*7 + rand.IntN(7) - 3, -bend*3 + rand.IntN(5) - 2}
+		part.overshoot = lane < overshoots
+		part.spiral = 2 * math.Pi * float64(lane+1) / float64(count)
+		if i == paired {
+			previous := f.parts[i-1]
+			part.delay = previous.delay + pairGap
+			part.duration = previous.duration
+		}
+	}
 }
 
 func transcriptOffscreenCorner(width, height, partWidth int) transcriptPoint {
@@ -186,10 +194,14 @@ func (v *workspaceView) renderTranscriptFlight(now time.Time) {
 		v.transcriptFlight = transcriptFlight{}
 		return
 	}
-	width, height := v.screen.Size()
+	f.draw(v.screen, now)
+}
+
+func (f transcriptFlight) draw(screen tcell.Screen, now time.Time) {
+	width, height := screen.Size()
 	elapsed := now.Sub(f.started)
 	if f.assembling && f.parts[0].arrived(elapsed) {
-		clearTranscriptMenuBackground(v.screen, f.menuBounds)
+		clearTranscriptMenuBackground(screen, f.menuBounds)
 	}
 	for _, part := range f.parts {
 		if elapsed < part.delay || part.border && part.arrived(elapsed) {
@@ -206,14 +218,17 @@ func (v *workspaceView) renderTranscriptFlight(now time.Time) {
 		}
 		color := visual.Mix(ink.Background, part.color, opacity)
 		style := baseStyle.Foreground(inkColor(color)).Bold(true)
-		part.draw(v.screen, pos, width, height, style, false)
+		if part.swatch != 0 {
+			part.swatch = visual.Mix(ink.Background, part.swatch, opacity)
+		}
+		part.draw(screen, pos, width, height, style, false)
 	}
 	if f.assembling {
 		// Settled borders stay above every moving fragment.
 		for _, part := range f.parts {
 			if part.border && part.arrived(elapsed) {
 				style := baseStyle.Foreground(inkColor(part.color))
-				part.draw(v.screen, part.target, width, height, style, true)
+				part.draw(screen, part.target, width, height, style, true)
 			}
 		}
 	}
@@ -233,6 +248,9 @@ func (p transcriptParticle) draw(screen tcell.Screen, pos transcriptPoint, width
 			clearTranscriptWideOverlap(screen, pos.x, y)
 		}
 		drawTranscriptFragment(screen, pos.x, y, width, line, style)
+		if p.swatch != 0 {
+			drawTranscriptFragment(screen, pos.x+2, y, width, "■", style.Foreground(inkColor(p.swatch)))
+		}
 	}
 }
 

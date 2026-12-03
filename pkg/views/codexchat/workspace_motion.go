@@ -29,6 +29,7 @@ type paneMotion struct {
 	before  paneLayout
 	started time.Time
 	closing bool
+	batch   bool
 }
 
 type stagedPane struct {
@@ -63,10 +64,11 @@ func (v *workspaceView) startPaneMotion() {
 		return
 	}
 	if w.before != nil {
-		v.motion = &paneMotion{before: *w.before, started: time.Now(), closing: len(w.before.tabs) > len(w.tabs)}
+		closing := len(w.before.tabs) > len(w.tabs)
+		v.motion = &paneMotion{before: *w.before, started: time.Now(), closing: closing, batch: v.closingAll || v.restoring != nil}
 		w.before = nil
 	}
-	if v.motion != nil && time.Since(v.motion.started) >= paneReveal+v.motion.reflow(len(w.tabs)) {
+	if v.motion != nil && time.Since(v.motion.started) >= v.motion.revealDuration()+v.motion.reflow(len(w.tabs)) {
 		v.motion = nil
 	}
 }
@@ -75,7 +77,17 @@ func (m *paneMotion) reflow(count int) time.Duration {
 	if count == 0 || len(m.before.tabs) == 0 {
 		return 0
 	}
+	if m.batch {
+		return paneReflow * 2 / 3
+	}
 	return paneReflow
+}
+
+func (m *paneMotion) revealDuration() time.Duration {
+	if m.batch {
+		return paneReveal * 2 / 3
+	}
+	return paneReveal
 }
 
 func panesFor(area paneBounds, layout paneLayout) []stagedPane {
@@ -105,18 +117,19 @@ func (v *workspaceView) paneFrames(area paneBounds, focus int) ([]stagedPane, in
 	old := panesFor(area, m.before)
 	elapsed := time.Since(m.started)
 	reflow := m.reflow(len(w.tabs))
-	if m.closing && elapsed < paneReveal {
+	reveal := m.revealDuration()
+	if m.closing && elapsed < reveal {
 		for i := range old {
 			if !slices.Contains(w.tabs, old[i].chat) {
 				old[i].reveal = true
-				old[i].openness = 1 - motionProgress(elapsed, paneReveal)
+				old[i].openness = 1 - motionProgress(elapsed, reveal)
 			}
 		}
 		return old, len(final)
 	}
 	moveElapsed := elapsed
 	if m.closing {
-		moveElapsed -= paneReveal
+		moveElapsed -= reveal
 	}
 	if moveElapsed < reflow && len(old) > 0 {
 		var moving []stagedPane
@@ -140,7 +153,7 @@ func (v *workspaceView) paneFrames(area paneBounds, focus int) ([]stagedPane, in
 		for i := range final {
 			if !slices.Contains(m.before.tabs, final[i].chat) {
 				final[i].reveal = true
-				final[i].openness = motionProgress(elapsed-reflow, paneReveal)
+				final[i].openness = motionProgress(elapsed-reflow, reveal)
 			}
 		}
 	}

@@ -61,18 +61,26 @@ func (v *workspaceView) Render() error {
 	screen := v.screen
 	w := v.workspace
 	v.statusAnimating = false
+	v.transcriptAnimating = false
+	v.tabHits = v.tabHits[:0]
+	v.paneHits = v.paneHits[:0]
 	v.visualizations = v.visualizations[:0]
 	v.selectionRows = v.selectionRows[:0]
 	v.referenceCloseHits = v.referenceCloseHits[:0]
-	defer v.updateTranscriptMouse()
+	defer v.updateWorkspaceMouse()
 	width, height := screen.Size()
 	now := time.Now()
+	appearance := v.displayedChatAppearance()
+	if style := chatCaretStyle(appearance["caret"], w.motionOff); style != v.cursorStyle {
+		screen.SetCursorStyle(style)
+		v.cursorStyle = style
+	}
 	screen.Fill(' ', baseStyle)
 	screen.HideCursor()
 	defer screen.Show()
 	defer v.renderRootFan(width, height)
 	if width < minPaneWidth || height < minPaneHeight+workspaceTop+1 {
-		if v.closingAll {
+		if v.closingAll || v.restoring != nil {
 			v.startPaneMotion()
 			v.scheduleFrame(v.elapsed())
 		} else {
@@ -127,7 +135,11 @@ func (v *workspaceView) Render() error {
 		v.renderTabs(width, statuses, now, tabFocus)
 	}
 	if v.tokenDetails && len(w.tabs) > 0 {
-		v.renderTokenDetails(area, w.tabs[w.active])
+		pane := v.tokenDetailsPane
+		if pane == nil {
+			pane = w.tabs[w.active]
+		}
+		v.renderTokenDetails(area, pane)
 		v.renderWorkspaceFooter(width, height-1, local("F3 / Esc Close Token details", "F3 / Esc 关闭 Token 详情"), now)
 		return nil
 	}
@@ -138,8 +150,9 @@ func (v *workspaceView) Render() error {
 		flashing := preview >= 0 && c == w.tabs[preview] && !w.motionOff && visual.Blink(time.Since(v.menu.flashAt))
 		content := entry.content()
 		framed := entry.framed
-		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing}
+		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing, chatAppearance: appearance}
 		if !entry.reveal {
+			v.paneHits = append(v.paneHits, workspacePaneHit{pane: c, paneBounds: bounds})
 			pane.addTranscriptRow = func(x, y int, row transcriptRow, message *transcriptMessage) {
 				hitX, hitWidth := x, textwidth.StringWidth(row.text)
 				if row.bubble != nil {
@@ -166,6 +179,19 @@ func (v *workspaceView) Render() error {
 			pane.clipped, pane.clipTop, pane.clipBottom = true, top, bottom
 		}
 		c.mu.Lock()
+		playback := c.advanceCodexPlayback(now)
+		if w.motionOff {
+			clear(c.codexPlayback)
+		}
+		if !c.draftTransfer.active(now) {
+			c.draftTransfer = nil
+		}
+		if !w.motionOff && !entry.reveal && content.width >= minPaneWidth && content.height >= minPaneHeight {
+			pane.transcriptFrameAt = now
+			v.transcriptAnimating = v.transcriptAnimating || playback
+			v.statusAnimating = v.statusAnimating || c.scroll == 0 &&
+				(c.showThinking() || appearance["send"] != "off" && c.draftTransfer != nil && len(c.draft) == 0)
+		}
 		showMotion := pane.focused || !selecting && c.status().mark == '●'
 		if showMotion && !w.motionOff && !entry.reveal && content.width >= minPaneWidth && content.height >= minPaneHeight {
 			pane.focusElapsed = elapsed
@@ -225,6 +251,9 @@ func (v *workspaceView) Render() error {
 	if v.closingAll {
 		footer = local("Closing windows…", "正在逐个关闭窗口…")
 	}
+	if v.restoring != nil {
+		footer = local("Opening windows…", "正在逐个打开窗口…")
+	}
 	v.renderTranscriptMenu(now)
 	v.renderTranscriptFlight(now)
 	v.renderWorkspaceFooter(width, height-1, footer, now)
@@ -232,14 +261,17 @@ func (v *workspaceView) Render() error {
 }
 
 // canExpandPaneTokenChart is called with the active session locked.
-func (v *workspaceView) canExpandPaneTokenChart(c *chat) bool {
+func (v *workspaceView) canExpandPaneTokenChart(c *chat, index int) bool {
 	if v.screen == nil {
 		return false
 	}
 	w, h := v.screen.Size()
 	ws := v.workspace
 	boxes, start := ws.layout(ws.active).boxes(paneBounds{width: w, height: h - workspaceTop - 1})
-	bounds := boxes[ws.active-start]
+	if index < start || index-start >= len(boxes) {
+		return false
+	}
+	bounds := boxes[index-start]
 	if len(boxes) > 1 {
 		bounds.width -= 2
 		bounds.height -= 2
@@ -322,6 +354,7 @@ func (v *workspaceView) renderTabs(width int, statuses []sessionStatus, now time
 		i := start + slot
 		x, end := columnRange(width, slot, visible)
 		tabWidth := end - x
+		v.tabHits = append(v.tabHits, workspaceTabHit{pane: w.tabs[i], start: x, end: end})
 		status := statuses[i]
 		selected := i == focus
 		label := strconv.Itoa(i+1) + " " + filepath.Base(w.tabs[i].project)
@@ -440,7 +473,9 @@ type paneScreen struct {
 	clipTop, clipBottom int
 	focusElapsed        time.Duration
 	statusFrameAt       time.Time
+	transcriptFrameAt   time.Time
 	statusPhase         time.Duration
+	chatAppearance      map[string]string
 	addTranscriptRow    func(x, y int, row transcriptRow, message *transcriptMessage)
 	addReferenceClose   func(x, y, width int)
 }

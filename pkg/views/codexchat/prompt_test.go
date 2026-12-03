@@ -99,6 +99,7 @@ func TestAutoApproveToggleAppliesToPendingOperationInFocusedPane(t *testing.T) {
 	key(tcell.KeyF1)
 	key(tcell.KeyUp)
 	key(tcell.KeyUp)
+	key(tcell.KeyUp)
 	key(tcell.KeyRight)
 	if v.menu.kind != menuAutoApprove || c.autoApprove || sent.Len() != 0 {
 		t.Fatal("outward from the root should only open the switch picker")

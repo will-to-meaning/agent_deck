@@ -6,10 +6,51 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
 )
+
+func TestWorkspaceRestoreOpensPanesInOrderAfterEachReveal(t *testing.T) {
+	w := &workspace{}
+	v := &workspaceView{workspace: w, restoring: &workspaceOpening{
+		saved: workspaceSnapshot{Split: true, Sidebar: true},
+		plan: workspaceRestorePlan{focused: 0, panes: []paneToRestore{
+			{savedPane: savedPane{Agent: core.SourceCodex, Project: "first"}},
+			{savedPane: savedPane{Agent: core.SourceClaude, Project: "second"}},
+		}},
+	}}
+	open := func(kind core.SourceKind, project, home string, session *core.Session) {
+		w.rememberLayout()
+		w.tabs = append(w.tabs, &chat{kind: kind, project: project})
+		w.active = len(w.tabs) - 1
+	}
+	v.advanceWorkspaceRestore(open)
+	if len(w.tabs) != 1 || w.tabs[0].project != "first" || v.motion == nil {
+		t.Fatal("startup should open only the first saved pane")
+	}
+	v.advanceWorkspaceRestore(open)
+	if len(w.tabs) != 1 {
+		t.Fatal("the next session must wait for the opening animation")
+	}
+	if v.motion.revealDuration() != paneReveal*2/3 || v.motion.reflow(len(w.tabs)) != 0 {
+		t.Fatal("the first pane should open at the same speed as the final pane closes")
+	}
+	v.motion.started = time.Now().Add(-v.motion.revealDuration())
+	v.advanceWorkspaceRestore(open)
+	if len(w.tabs) != 2 || w.tabs[1].project != "second" || v.motion == nil {
+		t.Fatal("the second saved pane should open after the first")
+	}
+	if v.motion.revealDuration() != paneReveal*2/3 || v.motion.reflow(len(w.tabs)) != paneReflow*2/3 {
+		t.Fatal("the opening and reflow phases should match Close Deck")
+	}
+	v.motion.started = time.Now().Add(-v.motion.revealDuration() - v.motion.reflow(len(w.tabs)))
+	v.advanceWorkspaceRestore(open)
+	if v.restoring != nil || w.active != 0 || !w.sidebar {
+		t.Fatal("the saved focus and layout should be restored after all panes have opened")
+	}
+}
 
 func TestClosingAllSavesWorkspaceBeforeRemovingPanes(t *testing.T) {
 	w := &workspace{tabs: []*chat{
@@ -17,7 +58,7 @@ func TestClosingAllSavesWorkspaceBeforeRemovingPanes(t *testing.T) {
 		{kind: core.SourceClaude, project: "server", home: "claude", threadID: "not-persisted"},
 	}, active: 1, split: true, sidebar: true, motionOff: true}
 	v := &workspaceView{workspace: w}
-	for _, key := range []tcell.Key{tcell.KeyF1, tcell.KeyUp, tcell.KeyEnter} {
+	for _, key := range []tcell.Key{tcell.KeyF1, tcell.KeyUp, tcell.KeyUp, tcell.KeyEnter} {
 		if err := v.HandleEvent(tcell.NewEventKey(key, 0, 0)); err != nil {
 			t.Fatal(err)
 		}

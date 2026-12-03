@@ -16,17 +16,19 @@ import (
 )
 
 type item struct {
-	ID        string               `json:"id"`
-	MessageID string               `json:"-"`
-	Type      string               `json:"type"`
-	Text      string               `json:"text"`
-	Command   string               `json:"command"`
-	Output    string               `json:"aggregatedOutput"`
-	Status    string               `json:"status"`
-	SavedPath string               `json:"savedPath"`
-	Delivery  string               `json:"delivery"`
-	Questions []codexAsyncQuestion `json:"questions"`
-	Content   []struct {
+	pendingUserText string
+	at              time.Time
+	ID              string               `json:"id"`
+	MessageID       string               `json:"-"`
+	Type            string               `json:"type"`
+	Text            string               `json:"text"`
+	Command         string               `json:"command"`
+	Output          string               `json:"aggregatedOutput"`
+	Status          string               `json:"status"`
+	SavedPath       string               `json:"savedPath"`
+	Delivery        string               `json:"delivery"`
+	Questions       []codexAsyncQuestion `json:"questions"`
+	Content         []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
@@ -91,6 +93,9 @@ type chat struct {
 	chart               tokenHistory
 	items               []item
 	itemIndex           map[string]int
+	codexHistory        []core.SessionMessage
+	codexPlayback       map[string]*codexPlayback
+	codexResponding     bool
 	requests            map[string]string
 	nextID              int
 	prompts             []sessionPrompt
@@ -102,6 +107,7 @@ type chat struct {
 	followupRequest     string
 	followupTurn        string
 	draft               []rune
+	draftTransfer       *draftTransfer
 	draftReferences     []messageReference
 	cursor, scroll      int
 }
@@ -115,7 +121,7 @@ func (c *chat) agentKind() core.SourceKind {
 
 func (c *chat) toggleToolDetails() string {
 	if !c.showToolCalls {
-		return local("Enable Show details from F1 to view tool calls.", "请先通过 F1 开启「显示细节」。")
+		return local("Enable Show details in F1 › Chat appearance to view tool calls.", "请先在 F1 → 聊天界面开启「显示细节」。")
 	}
 	c.showTools = !c.showTools
 	c.scroll, c.revealTool = 0, false
@@ -144,6 +150,7 @@ func local(en, zh string) string {
 
 func (c *chat) send(message map[string]any) bool {
 	if err := c.server.writer.Encode(message); err != nil {
+		c.finishCodexPlayback(time.Now())
 		c.notice, c.ready, c.working = err.Error(), false, false
 		c.connecting = false
 		c.interruptPending = false
@@ -167,6 +174,9 @@ func (c *chat) response(msg rpcMessage) {
 	id := string(msg.ID)
 	method := c.requests[id]
 	delete(c.requests, id)
+	if msg.Error != nil {
+		c.discardPendingUserMessage(id)
+	}
 	if id != "" && id == c.followupRequest {
 		c.finishFollowup(msg)
 		return
@@ -184,9 +194,11 @@ func (c *chat) response(msg rpcMessage) {
 		case "initialize", "thread/start", "thread/resume":
 			c.ready, c.connecting = false, false
 		case "thread/turns/list":
+			c.codexHistory = nil
 			c.ready, c.connecting = true, false
 		case "turn/start":
 			c.working, c.interruptPending = false, false
+			c.draftTransfer = nil
 			c.lastTurnStatus = "failed"
 			c.restoreStoppedInput()
 		case "turn/interrupt":
@@ -236,12 +248,14 @@ func (c *chat) response(msg rpcMessage) {
 	case "thread/turns/list":
 		var result struct{ Data []turn }
 		if json.Unmarshal(msg.Result, &result) == nil {
+			matchCodexHistoryTimes(result.Data, c.codexHistory)
 			for i := len(result.Data) - 1; i >= 0; i-- {
 				for _, entry := range result.Data[i].Items {
 					c.saveItem(entry)
 				}
 			}
 		}
+		c.codexHistory = nil
 		c.ready, c.connecting = true, false
 	case "model/list":
 		var result struct{ Data []struct{ ID, Model string } }
@@ -304,6 +318,23 @@ func (c *chat) receive(msg rpcMessage) {
 		c.chart.record(core.CodexTokenSample{At: time.Now(), Input: total.Input, Output: total.Output})
 	case "item/started", "item/completed":
 		c.lastActivity = time.Now()
+		if _, known := c.itemIndex[params.Item.ID]; !known {
+			params.Item.at = c.lastActivity
+		}
+		switch params.Item.Type {
+		case "agentMessage":
+			var old string
+			if index, ok := c.itemIndex[params.Item.ID]; ok {
+				old = c.items[index].Text
+			}
+			if msg.Method == "item/completed" && params.Item.Text == "" {
+				params.Item.Text = old
+			}
+			ready := c.bufferCodexText(params.Item.ID, old, params.Item.Text, msg.Method == "item/completed", c.lastActivity)
+			c.codexResponding = c.codexResponding || ready
+		default:
+			c.codexResponding = false
+		}
 		c.saveItem(params.Item)
 		if msg.Method == "item/completed" && params.Item.Delivery == "async" {
 			c.queueCodexAsyncQuestions(params.Item)
@@ -312,17 +343,22 @@ func (c *chat) receive(msg rpcMessage) {
 		c.lastActivity = time.Now()
 		if index, ok := c.itemIndex[params.ItemID]; ok {
 			if msg.Method == "item/agentMessage/delta" {
+				old := c.items[index].Text
 				c.items[index].Text += params.Delta
+				ready := c.bufferCodexText(params.ItemID, old, c.items[index].Text, false, c.lastActivity)
+				c.codexResponding = c.codexResponding || ready
 			} else {
 				c.items[index].Output += params.Delta
 			}
 		}
 	case "turn/started":
 		c.turnID, c.working, c.used = params.Turn.ID, true, true
+		c.codexResponding = false
 		c.flushInterrupt()
 		c.sendCodexAsyncReply()
 		c.sendFollowups()
 	case "turn/completed":
+		c.finishCodexPlayback(time.Now())
 		if c.working && params.Turn.Status == "completed" {
 			c.completedAt = time.Now()
 		}
@@ -351,7 +387,20 @@ func (c *chat) saveItem(entry item) {
 	default:
 		return
 	}
+	if entry.Type == "userMessage" {
+		if len(entry.Content) == 0 {
+			return
+		}
+		if _, known := c.itemIndex[entry.ID]; !known {
+			if entry.ID != "" {
+				c.mergePendingUserMessage(entry)
+			}
+		}
+	}
 	if index, ok := c.itemIndex[entry.ID]; ok {
+		if entry.at.IsZero() {
+			entry.at = c.items[index].at
+		}
 		if entry.Output == "" {
 			entry.Output = c.items[index].Output
 		}
@@ -529,16 +578,32 @@ func (c *chat) sendDraft() {
 	if !c.ready || c.stopRestore || strings.TrimSpace(input) == "" {
 		return
 	}
+	var transfer *draftTransfer
 	if c.working || c.followupRequest != "" {
+		alreadyQueued := len(c.followups) != 0
 		c.followups = append(c.followups, outboundMessage{input, c.draftReferences})
 		c.notice = local("Follow-up queued.", "??????")
 		c.sendFollowups()
-	} else if c.startTurn(input, c.draftReferences...) {
+		if !alreadyQueued && c.followupRequest != "" {
+			transfer = newDraftTransfer(input, c.draft, c.cursor)
+			c.stageUserMessage(transfer, c.followupRequest, c.draftReferences)
+		}
+	} else {
+		before := len(c.items)
+		if !c.startTurn(input, c.draftReferences...) {
+			return
+		}
+		transfer = newDraftTransfer(input, c.draft, c.cursor)
+		// Claude records the user item locally while starting the turn.
+		if len(c.items) > before {
+			transfer.match(c.items[before], time.Now())
+		} else if c.agentKind() == core.SourceCodex {
+			c.stageUserMessage(transfer, strconv.Itoa(c.nextID), c.draftReferences)
+		}
 		c.lastSubmittedTask = input
 		c.lastReferences = c.draftReferences
-	} else {
-		return
 	}
+	c.draftTransfer = transfer
 	c.draft, c.cursor = nil, 0
 	c.draftReferences = nil
 }
@@ -557,5 +622,6 @@ func (c *chat) startTurn(input string, references ...messageReference) bool {
 	}
 	c.beginMode()
 	c.scroll, c.working = 0, true
+	c.codexResponding = false
 	return true
 }

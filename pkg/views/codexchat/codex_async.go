@@ -88,6 +88,7 @@ func (c *chat) sendCodexAsyncReply() {
 		c.asyncReplyRequest = strconv.Itoa(c.nextID)
 		c.notice = ""
 		c.working = true
+		c.codexResponding = false
 	}
 }
 

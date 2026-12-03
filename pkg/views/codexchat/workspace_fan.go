@@ -17,15 +17,16 @@ type fanParent struct {
 func (v *workspaceView) rootMenuRows() []menuRow {
 	open, running := v.workspace.exitStatus()
 	empty := open == 0
-	canToggle := v.fanPane >= 0 && v.fanPane < open && !v.workspace.overview
-	state, mode, detailsState := "", "", ""
+	canToggle := v.fanPane >= 0 && v.fanPane < open && (!v.workspace.overview || v.tabMenu != nil)
+	state, mode := "", ""
 	canRestart := false
 	closeLabel := local("Close window", "关闭窗口")
 	tokenChartLabel := local("Show Token chart", "显示 Token 图表")
 	if !empty {
-		c := v.workspace.tabs[v.workspace.active]
+		index := v.menuTarget()
+		c := v.workspace.tabs[index]
 		c.mu.Lock()
-		if !c.chartCollapsed && v.canExpandPaneTokenChart(c) {
+		if !c.chartCollapsed && v.canExpandPaneTokenChart(c, index) {
 			tokenChartLabel = local("Hide Token chart", "收起 Token 图表")
 		}
 		c.mu.Unlock()
@@ -40,10 +41,6 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		if c.autoApprove {
 			state = local("On", "开")
 		}
-		detailsState = local("Off", "关")
-		if c.showToolCalls {
-			detailsState = local("On", "开")
-		}
 		c.mu.Unlock()
 	}
 	return []menuRow{
@@ -54,10 +51,12 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		{label: local("Restart current window", "重启当前窗口"), disabled: !canRestart},
 		{label: closeLabel, disabled: empty},
 		{label: local("Work mode", "工作模式"), detail: mode, disabled: !canToggle},
-		{label: local("Show details", "显示细节"), detail: detailsState, disabled: !canToggle},
+		{label: local("Chat appearance", "聊天界面")},
+		{label: local("Language", "语言"), detail: workspaceLanguages[workspaceLanguageSelected()].label},
 		{label: tokenChartLabel, disabled: empty},
 		{label: local("Auto-approve operations", "自动同意操作"), detail: state, disabled: !canToggle},
-		{label: local("Close all windows and quit", "关闭所有窗口并退出"), disabled: running > 0},
+		{label: local("Close Deck", "关闭 Deck"), disabled: running > 0},
+		{label: local("Restart Deck", "重启 Deck"), disabled: !v.workspace.canRestartDeck()},
 	}
 }
 
@@ -66,6 +65,10 @@ func (v *workspaceView) fanClosing() bool {
 }
 
 func (v *workspaceView) renderRootFan(width, height int) {
+	if v.tabMenu != nil {
+		v.drawTabMenu(width, height, time.Now())
+		return
+	}
 	if v.menu.kind == menuNone && !v.fanClosing() {
 		return
 	}
@@ -107,6 +110,9 @@ func (v *workspaceView) renderRootFan(width, height int) {
 }
 
 func fanLabel(row menuRow) string {
+	if row.swatch != 0 {
+		row.label = "■ " + row.label
+	}
 	if row.detail == "" {
 		return row.label
 	}
@@ -149,6 +155,9 @@ func (v *workspaceView) fanLayouts(width, height int, rows []menuRow, selected i
 }
 
 func (v *workspaceView) menuDirection(rows []menuRow) visual.FanDirection {
+	if v.tabMenu != nil {
+		return visual.FanRight
+	}
 	width, height := 160, 42
 	if v.screen != nil {
 		width, height = v.screen.Size()
@@ -202,6 +211,10 @@ func (v *workspaceView) drawFan(area visual.FanRect, level fanLevel, elapsed tim
 			}
 		} else {
 			textwidth.Draw(v.screen, pos.X, pos.Y, label, baseStyle.Foreground(inkColor(fg)).Bold(pos.Distance == 0))
+		}
+		if row.swatch != 0 && pos.Width >= 2 {
+			color := visual.Mix(ink.Background, row.swatch, strength)
+			v.screen.SetContent(pos.X, pos.Y, '■', nil, baseStyle.Foreground(inkColor(color)))
 		}
 	}
 }

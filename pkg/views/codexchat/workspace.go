@@ -16,6 +16,9 @@ var liveWorkspace = workspace{split: true}
 var errBack = errors.New("back")
 var errQuit = errors.New("quit")
 
+// ErrRestartDeck asks the application to close its views and relaunch.
+var ErrRestartDeck = errors.New("restart Deck")
+
 const ViewID = "workspace"
 
 type workspace struct {
@@ -27,6 +30,7 @@ type workspace struct {
 	overview       bool
 	sidebar        bool
 	motionOff      bool
+	chatAppearance map[string]string
 	before         *paneLayout
 	beforeCloseAll workspaceSnapshot
 	retiring       sync.WaitGroup
@@ -149,6 +153,18 @@ func (w *workspace) exitStatus() (open, running int) {
 	return len(w.tabs), running
 }
 
+func (w *workspace) canRestartDeck() bool {
+	for _, c := range w.tabs {
+		c.mu.Lock()
+		busy := c.busy()
+		c.mu.Unlock()
+		if busy {
+			return false
+		}
+	}
+	return true
+}
+
 // Activity reports turns in progress and panes waiting for input.
 func Activity() (running, waiting int) {
 	for _, c := range liveWorkspace.tabs {
@@ -255,9 +271,11 @@ func (c *chat) connect(historyPath string, wake func()) {
 		return
 	}
 	var samples []core.CodexTokenSample
+	var history []core.SessionMessage
 	var historyErr error
 	if historyPath != "" {
 		samples, historyErr = core.ReadCodexTokenSamples(historyPath)
+		history, _ = core.NewCodexDir(c.home).GetSessionMessages(core.Session{FilePath: historyPath}, 0)
 	}
 	c.mu.Lock()
 	defer wake()
@@ -281,6 +299,7 @@ func (c *chat) connect(historyPath string, wake func()) {
 		return
 	}
 	c.server = server
+	c.codexHistory = history
 	c.request("initialize", map[string]any{
 		"clientInfo":   map[string]string{"name": "agentdeck", "title": "AgentDeck", "version": "0.1"},
 		"capabilities": map[string]bool{"experimentalApi": true},
@@ -294,6 +313,7 @@ func (c *chat) applyProcessEvent(event processEvent) {
 		return
 	}
 	if event.err != nil {
+		c.finishCodexPlayback(time.Now())
 		c.notice, c.ready, c.working = event.err.Error(), false, false
 		c.connecting = false
 		c.interruptPending = false
@@ -339,42 +359,52 @@ func (w *workspace) wake() {
 }
 
 type workspaceView struct {
-	modelToast         string
-	modelToastUntil    time.Time
-	workspace          *workspace
-	screen             tcell.Screen
-	message            string
-	tokenDetails       bool
-	versionLabel       string
-	menu               workspaceMenu
-	focusSince         time.Time
-	frameTimer         *time.Timer
-	statusAnimating    bool
-	fanClosedAt        time.Time
-	fanClosedSelection int
-	stopCtrlWatch      chan struct{}
-	ctrlLastInput      time.Time
-	ctrlHintReady      bool
-	ctrlHintSince      time.Time
-	fanPane            int
-	fanTrail           []fanParent
-	themeBefore        string
-	returnPane         *chat
-	returnOverview     bool
-	motion             *paneMotion
-	closingAll         bool
-	closingWindow      <-chan struct{}
-	paste              *draftPaste
-	bufferedDraft      *draftPaste
-	draftDeadline      time.Time
-	draftTimer         *time.Timer
-	rawCRAt            time.Time
-	visualizations     []visualizationHit
-	visualizationMouse bool
-	selectionRows      []selectionRow
-	referenceCloseHits []referenceCloseHit
-	selection          transcriptSelection
-	transcriptFlight   transcriptFlight
+	modelToast          string
+	modelToastUntil     time.Time
+	workspace           *workspace
+	screen              tcell.Screen
+	cursorStyle         tcell.CursorStyle
+	message             string
+	tokenDetails        bool
+	tokenDetailsPane    *chat
+	versionLabel        string
+	menu                workspaceMenu
+	tabMenu             *workspaceTabMenu
+	focusSince          time.Time
+	frameTimer          *time.Timer
+	statusAnimating     bool
+	transcriptAnimating bool
+	fanClosedAt         time.Time
+	fanClosedSelection  int
+	stopCtrlWatch       chan struct{}
+	ctrlLastInput       time.Time
+	ctrlHintReady       bool
+	ctrlHintSince       time.Time
+	fanPane             int
+	fanTrail            []fanParent
+	themeBefore         string
+	returnPane          *chat
+	returnOverview      bool
+	motion              *paneMotion
+	restoring           *workspaceOpening
+	closingAll          bool
+	closingWindow       <-chan struct{}
+	paste               *draftPaste
+	bufferedDraft       *draftPaste
+	draftDeadline       time.Time
+	draftTimer          *time.Timer
+	rawCRAt             time.Time
+	tabHits             []workspaceTabHit
+	paneHits            []workspacePaneHit
+	pressedFocusPane    *chat
+	leftMouseDown       bool
+	rightMouseDown      bool
+	visualizations      []visualizationHit
+	visualizationMouse  bool
+	selectionRows       []selectionRow
+	referenceCloseHits  []referenceCloseHit
+	selection           transcriptSelection
+	transcriptFlight    transcriptFlight
 }
 
 func (v *workspaceView) Metadata() views.Metadata {
@@ -389,6 +419,12 @@ func (v *workspaceView) Init(screen tcell.Screen) error {
 	v.screen = screen
 	v.versionLabel = core.VersionLabel()
 	v.focusSince = time.Now()
+	// Replies received while the workspace was away are already history.
+	for _, c := range v.workspace.tabs {
+		c.mu.Lock()
+		clear(c.codexPlayback)
+		c.mu.Unlock()
+	}
 	if v.menu.kind == menuRoot {
 		w := v.workspace
 		if index := slices.Index(w.tabs, v.returnPane); index >= 0 {
@@ -399,9 +435,18 @@ func (v *workspaceView) Init(screen tcell.Screen) error {
 		if !w.overview && len(w.tabs) > 0 {
 			v.fanPane = w.active
 		}
+		if v.tabMenu != nil {
+			if index := slices.Index(w.tabs, v.tabMenu.pane); index >= 0 {
+				v.fanPane = index
+			} else {
+				v.closeMenu()
+			}
+		}
 		v.returnPane = nil
 	}
-	applyTheme(core.GetConfig().GetDisplay().WorkspaceTheme)
+	display := core.GetConfig().GetDisplay()
+	applyTheme(display.WorkspaceTheme)
+	v.workspace.chatAppearance = display.WorkspaceChat
 	screen.EnablePaste()
 	v.workspace.attach(screen)
 	v.startCtrlWatch()
@@ -418,11 +463,20 @@ func (v *workspaceView) Cleanup() error {
 	}
 	v.workspace.attach(nil)
 	v.screen.DisablePaste()
+	if v.cursorStyle != tcell.CursorStyleDefault {
+		v.screen.SetCursorStyle(tcell.CursorStyleDefault)
+		v.cursorStyle = tcell.CursorStyleDefault
+	}
 	if v.visualizationMouse {
 		v.screen.DisableMouse()
 		v.visualizationMouse = false
 	}
 	v.visualizations = nil
+	v.tabHits = nil
+	v.paneHits = nil
+	v.pressedFocusPane = nil
+	v.leftMouseDown = false
+	v.rightMouseDown = false
 	v.selectionRows = nil
 	v.referenceCloseHits = nil
 	v.selection = transcriptSelection{}
@@ -437,11 +491,14 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 	case nil:
 		return errBack
 	case *tcell.EventResize:
+		v.tabHits = v.tabHits[:0]
+		v.paneHits = v.paneHits[:0]
+		v.pressedFocusPane = nil
 		v.selection = transcriptSelection{}
 		v.transcriptFlight = transcriptFlight{}
 		v.screen.Sync()
 	case *tcell.EventPaste:
-		if !v.tokenDetails {
+		if !v.tokenDetails && v.restoring == nil {
 			v.handleDraftPaste(event)
 		}
 	case *tcell.EventInterrupt:
@@ -467,11 +524,29 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 				}
 			}
 			w.active, w.overview = active, overview
+			if v.tabMenu != nil && v.fanPane >= 0 && v.fanPane < len(w.tabs) {
+				v.tabMenu.pane = w.tabs[v.fanPane]
+			}
 			if v.closingAll {
 				return v.advanceCloseAll()
 			}
+			if v.restoring != nil {
+				v.advanceWorkspaceRestore(w.openFor)
+			}
 		}
 	case *tcell.EventMouse:
+		if v.restoring != nil {
+			return nil
+		}
+		if v.handleContextMouse(event) {
+			return nil
+		}
+		if v.tabMenu != nil {
+			return v.handleTabMenuMouse(event)
+		}
+		if v.handleSessionMouse(event) {
+			return nil
+		}
 		if action := v.handleTranscriptMouse(event); action != transcriptNoAction {
 			x, y := event.Position()
 			v.runTranscriptAction(action, x, y)
@@ -483,7 +558,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			v.paste.handleKey(event)
 			return nil
 		}
-		if v.closingAll {
+		if v.closingAll || v.restoring != nil {
 			return nil
 		}
 		if v.selection.dragged || v.selection.text != "" {
@@ -502,9 +577,11 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			switch event.Key() {
 			case tcell.KeyEscape, tcell.KeyF3:
 				v.tokenDetails = false
+				v.tokenDetailsPane = nil
 				return nil
 			case tcell.KeyCtrlC, tcell.KeyF9:
 				v.tokenDetails = false
+				v.tokenDetailsPane = nil
 			default:
 				return nil
 			}
@@ -613,15 +690,11 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 				w.overview = false
 				v.focusSince = time.Now()
 			}
-			v.toggleTokenChart()
+			v.toggleTokenChart(w.active)
 		case tcell.KeyF4:
-			w.active = (w.active + len(w.tabs) - 1) % len(w.tabs)
-			w.overview = false
-			v.focusSince = time.Now()
+			v.focusTab((w.active + len(w.tabs) - 1) % len(w.tabs))
 		case tcell.KeyF5:
-			w.active = (w.active + 1) % len(w.tabs)
-			w.overview = false
-			v.focusSince = time.Now()
+			v.focusTab((w.active + 1) % len(w.tabs))
 		case tcell.KeyF6:
 			w.split = !w.split
 			w.overview = false
@@ -648,6 +721,15 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 				return nil
 			}
 			c.mu.Lock()
+			if len(c.prompts) == 0 && w.chatAppearance["compose"] == "enter" && event.Key() == tcell.KeyEnter {
+				if event.Modifiers() == 0 {
+					c.sendDraft()
+				} else {
+					c.insertDraft('\n')
+				}
+				c.mu.Unlock()
+				return nil
+			}
 			c.handleKey(event)
 			c.mu.Unlock()
 		}
@@ -655,16 +737,17 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 	return nil
 }
 
-func (v *workspaceView) toggleTokenChart() {
+func (v *workspaceView) toggleTokenChart(index int) {
 	w := v.workspace
-	c := w.tabs[w.active]
+	c := w.tabs[index]
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if v.canExpandPaneTokenChart(c) {
+	if v.canExpandPaneTokenChart(c, index) {
 		c.chartCollapsed = !c.chartCollapsed
 		return
 	}
 	v.tokenDetails = true
+	v.tokenDetailsPane = c
 	v.fanClosedAt = time.Time{}
 }
 
@@ -717,10 +800,18 @@ func (v *workspaceView) closeSelectedWindow(index int) bool {
 	c.closed = true
 	server := c.server
 	c.mu.Unlock()
-	w.active = index
+	active := index
+	if v.tabMenu != nil && w.active != index {
+		active = w.active
+		if index < active {
+			active--
+		}
+	} else {
+		w.active = index
+	}
 	w.rememberLayout()
 	w.tabs = slices.Delete(w.tabs, index, index+1)
-	w.active = max(0, min(index, len(w.tabs)-1))
+	w.active = max(0, min(active, len(w.tabs)-1))
 	v.closeMenu()
 	v.fanClosedAt = time.Time{}
 	v.focusSince = time.Now()
