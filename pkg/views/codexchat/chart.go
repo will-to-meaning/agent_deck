@@ -109,26 +109,22 @@ func (c *chat) drawTokenChart(y, rows, width int, expanded, showDots bool) int {
 	}
 	last := c.chart.samples[len(c.chart.samples)-1]
 	total := last.Input + last.Output
-	if !expanded {
-		c.drawTokenTotals(y, width, heading, last)
-		if showDots {
-			c.drawTokenDots(y+1, width, last)
-			return y + 2
-		}
-		return y + 1
+	c.drawTokenTotals(y, width, heading, last)
+	y++
+	if showDots {
+		c.drawTokenDots(y, width, last)
+		y++
 	}
-	c.drawTokenTotals(y+1, width, "", last)
+	if !expanded {
+		return y
+	}
 	end := time.Now()
 	if last.At.After(end) {
 		end = last.At
 	}
 	data, start, step := c.chart.buckets(max(plotWidth/2, 2), end)
-	c.draw(2, y, width-4, heading+fmt.Sprintf(local("  ·  %s / bar", "  ·  每柱 %s"), step), chartDim.Bold(true))
-	plotY := y + 3
-	if showDots {
-		c.drawTokenDots(y+2, width, last)
-		plotY++
-	}
+	c.draw(2, y, width-4, fmt.Sprintf(local("%s / bar", "每柱 %s"), step), chartDim)
+	plotY := y + 2
 	axisY := plotY + rows
 	var peak int64
 	for _, bucket := range data {

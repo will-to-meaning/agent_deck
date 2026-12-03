@@ -106,6 +106,15 @@ func TestTokenNotificationDrawsLineAndStackedColors(t *testing.T) {
 	}
 	c.chartCollapsed = true
 	c.render()
+	checkSummaryRow := func() {
+		t.Helper()
+		separator, _, _, _ := screen.GetContent(45, 3)
+		out, _, style, _ := screen.GetContent(47, 3)
+		if fg, _, _ := style.Decompose(); separator != '│' || fg != outputColor || out != []rune(local("OUT", "输出"))[0] {
+			t.Error("the token summary should stay on the heading row")
+		}
+	}
+	checkSummaryRow()
 	if r, _, _, _ := screen.GetContent(2, 3); r != '▸' {
 		t.Fatalf("expected collapsed token row, got %q", r)
 	}
@@ -114,6 +123,7 @@ func TestTokenNotificationDrawsLineAndStackedColors(t *testing.T) {
 	}
 	c.chartCollapsed = false
 	c.render()
+	checkSummaryRow()
 	if r, _, _, _ := screen.GetContent(chartLeft-1, 7); r != '│' {
 		t.Error("the chart axis did not return after expanding")
 	}
