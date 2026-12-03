@@ -158,6 +158,13 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		return
 	}
 	pane, _ := c.screen.(*paneScreen)
+	fullWidth := width
+	transcriptBottom := bottom
+	history := &c.historyTimeline
+	if pane != nil {
+		pane.transcriptBounds = paneBounds{x: pane.x + 2, y: pane.y + top, width: width - 4, height: bottom - top}
+		width -= history.slidingWidth(pane, bottom-top >= 2 && c.scroll > 0 && history.scrollable, width)
+	}
 	_, _, transfer, transferFrame := c.renderingDraft()
 	thinking := c.showThinking() && transfer == nil
 	if c.reservesThinkingLine() {
@@ -172,6 +179,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		return
 	}
 	if len(c.items) == 0 {
+		history.scrollable = false
 		if thinking {
 			return
 		}
@@ -185,11 +193,24 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		sending     bool
 		draftOffset int
 		spacer      bool
+		position    transcriptPosition
 	}
 	appearance := c.chatAppearance()
 	spaced := appearance["density"] == "comfortable"
 	var rows []renderedRow
-	for i := len(c.items) - 1; i >= 0 && (c.revealTool || len(rows) < visible+c.scroll); i-- {
+	anchor := history.anchor
+	if c.scroll == 0 || c.revealTool {
+		anchor = transcriptPosition{}
+	}
+	anchorItem := anchor.item
+	if anchor.id != "" {
+		if index, ok := c.itemIndex[anchor.id]; ok {
+			anchorItem = index + 1
+		} else {
+			anchorItem = 0
+		}
+	}
+	for i := len(c.items) - 1; i >= 0 && (c.revealTool || anchorItem != 0 || len(rows) <= visible+c.scroll); i-- {
 		entry := c.items[i]
 		var reveals []messageReveal
 		if entry.Type == "agentMessage" && pane != nil && !pane.transcriptFrameAt.IsZero() {
@@ -218,15 +239,24 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		if spaced && len(rows) > 0 {
 			rows = append(rows, renderedRow{spacer: true})
 		}
+		itemStart := len(rows)
 		for j := len(lines) - 1; j >= 0; j-- {
 			rows = append(rows, renderedRow{transcriptRow: lines[j], message: message, reveals: reveals,
-				sending: sending, draftOffset: draftOffset})
+				sending: sending, draftOffset: draftOffset, position: transcriptPosition{item: i + 1, id: entry.ID}})
 		}
 		if startsTranscriptTimeGroup(c.items[:i], entry) {
 			stamp := formatChatTime(entry.at, appearance["clock"])
 			rows = append(rows, renderedRow{transcriptRow: transcriptRow{
 				x: max(0, (width-4-textwidth.StringWidth(stamp))/2), text: stamp, style: chartDim,
-			}})
+			}, position: transcriptPosition{item: i + 1, id: entry.ID}})
+		}
+		for j := itemStart; j < len(rows); j++ {
+			rows[j].position.row = len(rows) - 1 - j
+		}
+		if anchorItem == i+1 {
+			row := min(anchor.row, len(rows)-itemStart-1)
+			c.scroll = max(len(rows)-row-visible, 0)
+			anchorItem = 0
 		}
 		if c.revealTool && entry.isToolCall() {
 			c.scroll = max(len(rows)-visible, 0)
@@ -234,8 +264,22 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		}
 	}
 	c.revealTool = false
+	if anchorItem == historyOldest {
+		c.scroll = max(len(rows)-visible, 0)
+	}
+	history.scrollable = len(rows) > visible
 	c.scroll = min(c.scroll, max(len(rows)-visible, 0))
 	end := min(len(rows), c.scroll+visible)
+	history.anchor = transcriptPosition{}
+	if c.scroll > 0 {
+		for i := end - 1; i >= c.scroll; i-- {
+			if rows[i].position.item > 0 {
+				history.anchor = rows[i].position
+				history.focusItem = history.anchor.item
+				break
+			}
+		}
+	}
 	for i := end - 1; i >= c.scroll; i-- {
 		row := rows[i]
 		if row.spacer || row.message == nil && i == c.scroll {
@@ -263,6 +307,9 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		if row.message != nil && pane != nil && pane.addTranscriptRow != nil && pane.contains(x, y) {
 			pane.addTranscriptRow(pane.x+x, pane.y+y, row.transcriptRow, row.message)
 		}
+	}
+	if pane != nil && width < fullWidth {
+		c.drawHistoryTimeline(pane, top, transcriptBottom, width, fullWidth, appearance["clock"])
 	}
 }
 

@@ -400,6 +400,7 @@ type workspaceView struct {
 	tabHits             []workspaceTabHit
 	paneHits            []workspacePaneHit
 	pressedFocusPane    *chat
+	pressedHistory      *transcriptHistoryPress
 	leftMouseDown       bool
 	rightMouseDown      bool
 	visualizations      []visualizationHit
@@ -550,6 +551,9 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		}
 		if v.tabMenu != nil {
 			return v.handleTabMenuMouse(event)
+		}
+		if v.handleHistoryMouse(event) {
+			return nil
 		}
 		if v.handleSessionMouse(event) {
 			return nil

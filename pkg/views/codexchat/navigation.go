@@ -17,8 +17,10 @@ type workspaceTabHit struct {
 type workspacePaneHit struct {
 	pane *chat
 	paneBounds
-	draft     paneBounds
-	draftRows []draftHitRow
+	draft      paneBounds
+	draftRows  []draftHitRow
+	transcript paneBounds
+	history    []transcriptHistoryHit
 }
 
 func (v *workspaceView) draftHitAt(point transcriptPoint) *workspacePaneHit {

@@ -91,6 +91,7 @@ type chat struct {
 	revealTool          bool
 	chartCollapsed      bool
 	chartSweep          tokenChartSweep
+	historyTimeline     transcriptTimeline
 	chart               tokenHistory
 	tokenDots           tokenDotMeter
 	items               []item
@@ -541,9 +542,9 @@ func (c *chat) handleKey(event *tcell.EventKey) {
 	}
 	switch event.Key() {
 	case tcell.KeyPgUp:
-		c.scroll += 5
+		c.scrollTranscript(5)
 	case tcell.KeyPgDn:
-		c.scroll = max(c.scroll-5, 0)
+		c.scrollTranscript(-5)
 	case tcell.KeyLeft:
 		c.cursor = max(c.cursor-1, 0)
 	case tcell.KeyRight:

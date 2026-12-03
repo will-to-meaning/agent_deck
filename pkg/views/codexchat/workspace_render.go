@@ -205,9 +205,12 @@ func (v *workspaceView) Render() error {
 			c.render()
 		}
 		if !entry.reveal {
-			v.paneHits = append(v.paneHits, workspacePaneHit{pane: c, paneBounds: bounds, draft: pane.draftBounds, draftRows: pane.draftRows})
+			v.paneHits = append(v.paneHits, workspacePaneHit{
+				pane: c, paneBounds: bounds, draft: pane.draftBounds, draftRows: pane.draftRows,
+				transcript: pane.transcriptBounds, history: pane.historyHits,
+			})
 		}
-		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating || pane.chartSweeping
+		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding
 		c.screen = nil
 		c.mu.Unlock()
 		if entry.reveal {
@@ -480,10 +483,13 @@ type paneScreen struct {
 	transcriptFrameAt   time.Time
 	tokenDotsAnimating  bool
 	chartSweeping       bool
+	historySliding      bool
 	statusPhase         time.Duration
 	chatAppearance      map[string]string
 	draftBounds         paneBounds
 	draftRows           []draftHitRow
+	transcriptBounds    paneBounds
+	historyHits         []transcriptHistoryHit
 	addTranscriptRow    func(x, y int, row transcriptRow, message *transcriptMessage)
 	addReferenceClose   func(x, y, width int)
 }

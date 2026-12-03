@@ -259,6 +259,7 @@ func (v *workspaceView) updateWorkspaceMouse() {
 		v.screen.EnableMouse(tcell.MouseDragEvents)
 	} else {
 		v.pressedFocusPane = nil
+		v.pressedHistory = nil
 		v.leftMouseDown = false
 		v.rightMouseDown = false
 		v.screen.DisableMouse()
