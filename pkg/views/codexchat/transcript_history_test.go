@@ -88,6 +88,28 @@ func TestWorkspaceTranscriptHistory(t *testing.T) {
 	if history.scroll != 0 || len(v.paneHits[1].history) != 0 {
 		t.Fatal("scrolling down to the latest message should also close the timeline")
 	}
+
+	for i := range 30 {
+		history.saveItem(item{Type: "agentMessage", ID: fmt.Sprintf("day-%d", i), Text: "New day", at: start.AddDate(0, 0, i+2)})
+	}
+	render()
+	wheel(v.paneHits[1].transcript, tcell.WheelUp)
+	rail := v.paneHits[1].historyRail
+	if rail.maxOffset == 0 {
+		t.Fatal("a date list taller than the transcript should have its own scroll area")
+	}
+	previousScroll := history.scroll
+	for range rail.maxOffset {
+		wheel(rail.paneBounds, tcell.WheelDown)
+	}
+	if history.scroll != previousScroll || history.historyTimeline.dayOffset != rail.maxOffset {
+		t.Fatal("scrolling on the date rail should reach the final date without moving the transcript")
+	}
+	firstVisibleID := history.items[history.historyDayItems()[rail.maxOffset]].ID
+	clickMark(func(hit transcriptHistoryHit) bool { return hit.target.id == firstVisibleID })
+	if history.historyTimeline.anchor.id != firstVisibleID {
+		t.Fatal("a date revealed by scrolling should still jump to its first message")
+	}
 }
 
 func TestTranscriptTimelineSlideEasesInBothDirections(t *testing.T) {
@@ -126,15 +148,21 @@ func TestTranscriptTimelineUsesCompactLabelsAndDayColors(t *testing.T) {
 	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: width, height: height}}
 	start := time.Date(2026, 12, 1, 23, 58, 0, 0, time.Local)
 	c := &chat{screen: pane, historyTimeline: transcriptTimeline{open: true, focusItem: 2}, items: []item{
+		{ID: "untimed", Type: "agentMessage", Text: "No clock"},
 		{ID: "a", Type: "agentMessage", Text: "Before midnight", at: start},
 		{ID: "b", Type: "agentMessage", Text: "After midnight", at: start.Add(3 * time.Minute)},
+		{ID: "later", Type: "agentMessage", Text: "Later the same day", at: start.Add(2 * time.Hour)},
 	}}
-	columns := historyTimelineWidth(width, "12h")
-	if columns != 8 || historyTimelineWidth(80, "12h") != 10 || historyTimelineWidth(80, "24h") != 7 {
+	days := c.historyDayItems()
+	if len(days) != 2 || days[0] != 1 || days[1] != 2 {
+		t.Fatalf("the date index should contain the first timed message of each day: %v", days)
+	}
+	columns := historyTimelineWidth(width, "12h", 2)
+	if columns != 8 || historyTimelineWidth(80, "12h", 2) != 10 || historyTimelineWidth(80, "24h", 2) != 7 {
 		t.Fatal("timeline width should adapt to the pane and clock format")
 	}
 	left := width - columns
-	c.drawHistoryTimeline(pane, 0, height, left, width, "12h")
+	c.drawHistoryTimeline(pane, 0, height, left, width, "12h", days, 2)
 	var colors []tcell.Color
 	var labels []string
 	for _, hit := range pane.historyHits {
@@ -153,5 +181,13 @@ func TestTranscriptTimelineUsesCompactLabelsAndDayColors(t *testing.T) {
 	}
 	if fmt.Sprint(labels) != "[12/01 11:58p 12/02 12:01a]" || len(colors) != 4 || colors[0] != colors[1] || colors[2] != colors[3] || colors[0] == colors[2] {
 		t.Fatalf("expected compact date and time labels with alternating day colors: %v", labels)
+	}
+	pane.historyHits = nil
+	const denseHeight = 4
+	left = width - historyTimelineWidth(width, "12h", 1)
+	c.drawHistoryTimeline(pane, 0, denseHeight, left, width, "12h", days, 1)
+	hits := pane.historyHits
+	if len(hits) != 4 || hits[2].y != 1 || hits[2].target.id != "a" || hits[3].y != 2 || hits[3].target.id != "b" || pane.historyRail.maxOffset != 0 {
+		t.Fatalf("the one-row layout should make both date targets visible alongside the endpoints: %+v", hits)
 	}
 }

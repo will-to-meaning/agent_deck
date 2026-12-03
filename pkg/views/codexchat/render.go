@@ -162,10 +162,20 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	transcriptBottom := bottom
 	history := &c.historyTimeline
 	appearance := c.chatAppearance()
+	var historyDays []int
+	var historyRows int
 	if pane != nil {
 		pane.transcriptBounds = paneBounds{x: pane.x + 2, y: pane.y + top, width: width - 4, height: bottom - top}
-		columns := historyTimelineWidth(width, appearance["clock"])
-		width -= history.slidingWidth(pane, bottom-top >= 2 && c.scroll > 0 && history.scrollable, columns)
+		open := bottom-top >= 2 && c.scroll > 0 && history.scrollable
+		if open || history.phase(pane.transcriptFrameAt) > 0 {
+			historyDays = c.historyDayItems()
+		}
+		historyRows = 2
+		if 2*len(historyDays) > bottom-top-2 {
+			historyRows = 1
+		}
+		columns := historyTimelineWidth(width, appearance["clock"], historyRows)
+		width -= history.slidingWidth(pane, open, columns)
 	}
 	_, _, transfer, transferFrame := c.renderingDraft()
 	thinking := c.showThinking() && transfer == nil
@@ -310,7 +320,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		}
 	}
 	if pane != nil && width < fullWidth {
-		c.drawHistoryTimeline(pane, top, transcriptBottom, width, fullWidth, appearance["clock"])
+		c.drawHistoryTimeline(pane, top, transcriptBottom, width, fullWidth, appearance["clock"], historyDays, historyRows)
 	}
 }
 

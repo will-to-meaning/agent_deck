@@ -208,6 +208,7 @@ func (v *workspaceView) Render() error {
 			v.paneHits = append(v.paneHits, workspacePaneHit{
 				pane: c, paneBounds: bounds, draft: pane.draftBounds, draftRows: pane.draftRows,
 				transcript: pane.transcriptBounds, history: pane.historyHits,
+				historyRail: pane.historyRail,
 			})
 		}
 		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding
@@ -490,6 +491,7 @@ type paneScreen struct {
 	draftRows           []draftHitRow
 	transcriptBounds    paneBounds
 	historyHits         []transcriptHistoryHit
+	historyRail         transcriptHistoryRail
 	addTranscriptRow    func(x, y int, row transcriptRow, message *transcriptMessage)
 	addReferenceClose   func(x, y, width int)
 }

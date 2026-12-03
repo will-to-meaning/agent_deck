@@ -2,6 +2,7 @@ package codexchat
 
 import (
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ type transcriptPosition struct {
 type transcriptTimeline struct {
 	anchor     transcriptPosition
 	focusItem  int
+	dayOffset  int
 	scrollable bool
 	open       bool
 	started    time.Time
@@ -33,6 +35,9 @@ type transcriptTimeline struct {
 
 func (h *transcriptTimeline) slidingWidth(pane *paneScreen, open bool, columns int) int {
 	now := pane.transcriptFrameAt
+	if open && !h.open {
+		h.dayOffset = 0
+	}
 	if now.IsZero() {
 		h.open, h.started = open, time.Time{}
 	}
@@ -44,14 +49,18 @@ func (h *transcriptTimeline) slidingWidth(pane *paneScreen, open bool, columns i
 	return int(math.Round(float64(columns) * visual.EaseInOutCubic(phase)))
 }
 
-func historyTimelineWidth(width int, clock string) int {
-	if clock != "12h" {
-		return 7 // Axis, five-character date or time, and edge padding.
+func historyTimelineWidth(width int, clock string, rowsPerDay int) int {
+	columns := 7 // Axis, five-character date or time, and edge padding.
+	if clock == "12h" {
+		columns = 10
+		if width < 48 {
+			columns = 8 // Compact 12-hour time, e.g. 11:04p.
+		}
 	}
-	if width < 48 {
-		return 8 // Compact 12-hour time, e.g. 11:04p.
+	if rowsPerDay == 1 {
+		columns += len(timeAxisDayFormat) + 1
 	}
-	return 10
+	return columns
 }
 
 func historyTimeLabel(at time.Time, clock string, width int) string {
@@ -91,12 +100,28 @@ type transcriptHistoryPress struct {
 	target transcriptPosition
 }
 
-type transcriptTimeMark struct {
-	index, day int
-	newDay     bool
+type transcriptHistoryRail struct {
+	paneBounds
+	maxOffset int
 }
 
-func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width int, clock string) {
+func (c *chat) historyDayItems() []int {
+	var days []int
+	seen := make(map[time.Time]bool)
+	for i, entry := range c.items {
+		if !hasTranscriptTime(entry) {
+			continue
+		}
+		day := localDayStart(entry.at)
+		if !seen[day] {
+			seen[day] = true
+			days = append(days, i)
+		}
+	}
+	return days
+}
+
+func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width int, clock string, days []int, rowsPerDay int) {
 	for y := top; y < bottom; y++ {
 		c.draw(left, y, 1, "│", borderStyle)
 	}
@@ -121,62 +146,47 @@ func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width in
 	}
 	button(bottom-1, "↓", local("End", "最新"), transcriptPosition{item: historyLatest}, baseStyle)
 	span := bottom - top - 2
-	if span == 0 {
+	count := min(len(days), span/rowsPerDay)
+	if count == 0 {
 		return
 	}
-	var marks []transcriptTimeMark
-	var previous, day time.Time
-	dayIndex := 0
-	for i, entry := range c.items {
-		if !hasTranscriptTime(entry) {
-			continue
+	history := &c.historyTimeline
+	maxOffset := len(days) - count
+	first := min(history.dayOffset, maxOffset)
+	history.dayOffset = first
+	if history.open && maxOffset > 0 && available >= historyTimelineWidth(width, clock, rowsPerDay)-2 {
+		pane.historyRail = transcriptHistoryRail{
+			paneBounds: paneBounds{x: pane.x + left, y: pane.y + top + 1, width: width - left, height: span},
+			maxOffset:  maxOffset,
 		}
-		at := entry.at.Local()
-		start := localDayStart(at)
-		newDay := !start.Equal(day)
-		if newDay {
-			if !day.IsZero() {
-				dayIndex++
+		if first > 0 {
+			c.draw(width-1, top+1, 1, "↑", chartDim)
+		}
+		if first < maxOffset {
+			arrow := "↓"
+			if span == 1 && first > 0 {
+				arrow = "↕"
 			}
-			day = start
+			c.draw(width-1, bottom-2, 1, arrow, chartDim)
 		}
-		if newDay || at.Sub(previous) >= 5*time.Minute {
-			marks = append(marks, transcriptTimeMark{index: i, day: dayIndex, newDay: newDay})
-		}
-		previous = at
 	}
-	if len(marks) == 0 {
-		return
-	}
-	current := 0
-	for i, mark := range marks {
-		if mark.index >= c.historyTimeline.focusItem {
-			break
-		}
-		current = i
-	}
-	count := min(max(1, span/2), len(marks))
-	first := max(0, min(current-count/2, len(marks)-count))
-	for i, mark := range marks[first : first+count] {
-		start := top + 1 + span*i/count
-		end := top + 1 + span*(i+1)/count
-		style := baseStyle.Foreground(inkColor(timeAxisDayColor(mark.day)))
-		for y := start; y < end; y++ {
-			c.draw(left, y, 1, "│", style)
-		}
-		entry := c.items[mark.index]
-		target := transcriptPosition{item: mark.index + 1, id: entry.ID}
-		label := historyTimeLabel(entry.at, clock, width)
-		glyph := "├"
+	current := sort.Search(len(days), func(i int) bool { return days[i] >= history.focusItem }) - 1
+	for i, index := range days[first : first+count] {
+		y := top + 1 + rowsPerDay*i
+		style := baseStyle.Foreground(inkColor(timeAxisDayColor(first + i)))
+		glyph := "╞"
 		if first+i == current {
 			glyph, style = "◆", style.Bold(true)
 		}
-		if i == 0 || mark.newDay {
-			button(start, "╞", entry.at.Local().Format(timeAxisDayFormat), target, style)
-			start++
-		}
-		if start < end {
-			button(start, glyph, label, target, style)
+		entry := c.items[index]
+		target := transcriptPosition{item: index + 1, id: entry.ID}
+		date := entry.at.Local().Format(timeAxisDayFormat)
+		clockLabel := historyTimeLabel(entry.at, clock, width)
+		if rowsPerDay == 1 {
+			button(y, glyph, date+" "+clockLabel, target, style)
+		} else {
+			button(y, glyph, date, target, style)
+			button(y+1, "│", clockLabel, target, style)
 		}
 	}
 }
@@ -227,19 +237,27 @@ func (v *workspaceView) handleHistoryMouse(event *tcell.EventMouse) bool {
 			return true
 		}
 	case tcell.WheelUp, tcell.WheelDown:
+		direction := 1
+		if buttons == tcell.WheelUp {
+			direction = -1
+		}
 		for _, hit := range v.paneHits {
+			rail := hit.historyRail
+			if x >= rail.x && x < rail.x+rail.width && y >= rail.y && y < rail.y+rail.height {
+				hit.pane.mu.Lock()
+				history := &hit.pane.historyTimeline
+				history.dayOffset = max(0, min(rail.maxOffset, history.dayOffset+direction))
+				hit.pane.mu.Unlock()
+				return true
+			}
 			bounds := hit.transcript
 			if x < bounds.x || x >= bounds.x+bounds.width || y < bounds.y || y >= bounds.y+bounds.height {
 				continue
 			}
 			v.clearMouseSelection()
-			lines := 3
-			if buttons == tcell.WheelDown {
-				lines = -lines
-			}
 			hit.pane.mu.Lock()
 			if hit.pane.historyTimeline.scrollable {
-				hit.pane.scrollTranscript(lines)
+				hit.pane.scrollTranscript(-3 * direction)
 			}
 			hit.pane.mu.Unlock()
 			return true
