@@ -91,7 +91,9 @@ func TestResumedCodexMessagesUseTheirRecordedTimes(t *testing.T) {
 	if len(c.items) != 2 || c.items[0].at.Minute() != 1 || c.items[1].at.Minute() != 4 {
 		t.Fatal("the last two matching messages should retain their distinct timestamps in order")
 	}
-	if !startsTranscriptTimeGroup(nil, c.items[0]) || startsTranscriptTimeGroup(c.items[:1], c.items[1]) {
+	first, _ := transcriptTimeGroup(nil, c.items[0])
+	second, _ := transcriptTimeGroup(c.items[:1], c.items[1])
+	if !first || second {
 		t.Fatal("the restored timestamps should group nearby historical messages")
 	}
 }

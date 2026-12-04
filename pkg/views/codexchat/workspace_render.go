@@ -211,7 +211,7 @@ func (v *workspaceView) Render() error {
 				historyRail: pane.historyRail,
 			})
 		}
-		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding
+		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding || pane.historyHighlighting
 		c.screen = nil
 		c.mu.Unlock()
 		if entry.reveal {
@@ -485,6 +485,7 @@ type paneScreen struct {
 	tokenDotsAnimating  bool
 	chartSweeping       bool
 	historySliding      bool
+	historyHighlighting bool
 	statusPhase         time.Duration
 	chatAppearance      map[string]string
 	draftBounds         paneBounds

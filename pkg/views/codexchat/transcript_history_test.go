@@ -77,7 +77,7 @@ func TestWorkspaceTranscriptHistory(t *testing.T) {
 	}
 	clickMark(func(hit transcriptHistoryHit) bool {
 		selected = hit.target
-		return selected.item > 1 && selected.item < 24
+		return selected.item > 1 && selected.item <= 24
 	})
 	if history.historyTimeline.anchor.id != selected.id {
 		t.Fatal("clicking a later time should jump to that message within the same day")
@@ -150,7 +150,7 @@ func TestTranscriptTimelineBalancesDaysAndUsesMessageDensity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer screen.Fini()
-	const width, height = 36, 12
+	const width, height = 36, 16
 	screen.SetSize(width, height)
 	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: width, height: height}}
 	start := time.Date(2026, 12, 1, 23, 58, 0, 0, time.Local)
@@ -165,12 +165,12 @@ func TestTranscriptTimelineBalancesDaysAndUsesMessageDensity(t *testing.T) {
 	if fmt.Sprint(days) != "[[1] [2 4]]" {
 		t.Fatalf("expected the first timed message in each candidate minute: %v", days)
 	}
-	columns := historyTimelineWidth(width, "12h", 2)
-	if columns != 8 || historyTimelineWidth(80, "12h", 2) != 10 || historyTimelineWidth(80, "24h", 2) != 7 {
+	columns := historyTimelineWidth(width, "12h", 3)
+	if columns != 12 || historyTimelineWidth(80, "12h", 3) != 14 || historyTimelineWidth(80, "24h", 3) != 10 {
 		t.Fatal("timeline width should adapt to the pane and clock format")
 	}
 	left := width - columns
-	c.drawHistoryTimeline(pane, 0, height, left, width, "12h", days, 2)
+	c.drawHistoryTimeline(pane, 0, height, left, width, "12h", days, 3)
 	var colors []tcell.Color
 	var labels []string
 	var rows []int
@@ -178,26 +178,55 @@ func TestTranscriptTimelineBalancesDaysAndUsesMessageDensity(t *testing.T) {
 		if hit.target.item <= 0 {
 			continue
 		}
-		_, _, style, _ := screen.GetContent(left, hit.y)
+		_, _, style, _ := screen.GetContent(hit.x, hit.y)
 		fg, _, _ := style.Decompose()
 		colors = append(colors, fg)
 		var text []rune
-		for x := hit.x + 1; x < hit.x+hit.width; x++ {
+		for x := hit.x; x < hit.x+hit.width; x++ {
 			r, _, _, _ := screen.GetContent(x, hit.y)
 			text = append(text, r)
 		}
 		labels = append(labels, string(text))
 		rows = append(rows, hit.y)
 	}
-	if fmt.Sprint(labels) != "[12/01 11:58p 12/02 12:01a 1:58a]" || fmt.Sprint(rows) != "[1 3 6 7 10]" {
+	if fmt.Sprint(labels) != "[12/01 11:58p 12/02 12:01a 1:58a]" || fmt.Sprint(rows) != "[3 5 8 9 11]" {
 		t.Fatalf("expected dates halfway apart and more time ticks on the busier day: rows %v, labels %v", rows, labels)
 	}
-	_, _, emptyRowStyle, _ := screen.GetContent(left, 5)
-	emptyRowColor, _, _ := emptyRowStyle.Decompose()
-	if colors[0] != colors[1] || colors[1] != emptyRowColor || colors[2] != colors[3] || colors[3] != colors[4] || colors[0] == colors[2] {
-		t.Fatal("the entire first date segment should have a different color from the second date segment")
+	if colors[0] == colors[2] || colors[1] != inkColor(ink.Text) || colors[1] == colors[3] || colors[3] != colors[4] {
+		t.Fatal("the current time should be brighter than ordinary times and dates should retain their colors")
+	}
+	buttonCenter := (left + 2 + width - 2) / 2
+	for _, cell := range []struct {
+		x, y int
+		want rune
+	}{
+		{left, 5, '│'}, {left + 2, 3, '╭'}, {width - 2, 7, '╯'}, {left + 2, 8, '╭'},
+		{left + 3, 5, '1'}, {left + 4, 5, '1'}, {left + 5, 5, ':'}, {width - 4, 5, 'p'},
+		{left + 2, 0, '╭'}, {width - 2, 0, '╮'}, {left + 2, 1, '│'}, {width - 2, 2, '╯'},
+		{left + 2, height - 3, '╭'}, {width - 2, height - 2, '│'}, {left + 2, height - 1, '╰'}, {width - 2, height - 1, '╯'},
+		{buttonCenter, 1, '⤒'}, {buttonCenter, height - 2, '⤓'},
+	} {
+		if r, _, _, _ := screen.GetContent(cell.x, cell.y); r != cell.want {
+			t.Fatalf("history cell (%d,%d): got %q, want %q", cell.x, cell.y, r, cell.want)
+		}
+	}
+	_, _, stillStyle, _ := screen.GetContent(left+3, 5)
+	if pane.historyHighlighting {
+		t.Fatal("a static highlight should not request animation frames")
+	}
+	pane.transcriptFrameAt = time.Unix(0, int64(600*time.Millisecond))
+	pane.historyHits = nil
+	c.drawHistoryTimeline(pane, 0, height, left, width, "12h", days, 3)
+	var varied bool
+	for x := left + 3; x < width-2; x++ {
+		_, _, animatedStyle, _ := screen.GetContent(x, 5)
+		varied = varied || animatedStyle != stillStyle
+	}
+	if !pane.historyHighlighting || !varied {
+		t.Fatal("motion should sweep across the highlighted time")
 	}
 	pane.historyHits = nil
+	pane.transcriptFrameAt = time.Time{}
 	const denseHeight = 4
 	left = width - historyTimelineWidth(width, "12h", 1)
 	c.drawHistoryTimeline(pane, 0, denseHeight, left, width, "12h", days, 1)

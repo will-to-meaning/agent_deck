@@ -170,8 +170,12 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		if open || history.phase(pane.transcriptFrameAt) > 0 {
 			historyDays = c.historyDayItems()
 		}
-		historyRows = 2
-		if 2*len(historyDays) > bottom-top-2 {
+		historyRows = 3
+		daySpan := bottom - top - 2*historyButtonRows(bottom-top)
+		if 3*len(historyDays) > daySpan {
+			historyRows = 2
+		}
+		if daySpan < 2*len(historyDays) || daySpan < historyRows {
 			historyRows = 1
 		}
 		columns := historyTimelineWidth(width, appearance["clock"], historyRows)
@@ -255,8 +259,14 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 			rows = append(rows, renderedRow{transcriptRow: lines[j], message: message, reveals: reveals,
 				sending: sending, draftOffset: draftOffset, position: transcriptPosition{item: i + 1, id: entry.ID}})
 		}
-		if startsTranscriptTimeGroup(c.items[:i], entry) {
+		showTime, newDay := transcriptTimeGroup(c.items[:i], entry)
+		if showTime {
 			stamp := formatChatTime(entry.at, appearance["clock"])
+			if newDay && width < fullWidth {
+				stamp = " " + entry.at.Local().Format(timeAxisDayFormat) + " " + stamp + " "
+				padding := max(0, width-4-textwidth.StringWidth(stamp))
+				stamp = strings.Repeat("─", padding/2) + stamp + strings.Repeat("─", padding-padding/2)
+			}
 			rows = append(rows, renderedRow{transcriptRow: transcriptRow{
 				x: max(0, (width-4-textwidth.StringWidth(stamp))/2), text: stamp, style: chartDim,
 			}, position: transcriptPosition{item: i + 1, id: entry.ID}})
@@ -324,16 +334,17 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	}
 }
 
-func startsTranscriptTimeGroup(previous []item, current item) bool {
+func transcriptTimeGroup(previous []item, current item) (showTime, newDay bool) {
 	if !hasTranscriptTime(current) {
-		return false
+		return false, false
 	}
 	for i := len(previous) - 1; i >= 0; i-- {
 		if hasTranscriptTime(previous[i]) {
-			return current.at.Sub(previous[i].at) >= 5*time.Minute
+			newDay = !localDayStart(current.at).Equal(localDayStart(previous[i].at))
+			return newDay || current.at.Sub(previous[i].at) >= 5*time.Minute, newDay
 		}
 	}
-	return true
+	return true, true
 }
 
 func hasTranscriptTime(entry item) bool {

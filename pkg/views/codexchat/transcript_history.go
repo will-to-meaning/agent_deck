@@ -50,17 +50,24 @@ func (h *transcriptTimeline) slidingWidth(pane *paneScreen, open bool, columns i
 }
 
 func historyTimelineWidth(width int, clock string, rowsPerDay int) int {
-	columns := 7 // Axis, five-character date or time, and edge padding.
+	columns := 10 // Five label columns, two borders, divider, gutter, and scroll hint.
 	if clock == "12h" {
-		columns = 10
+		columns = 14 // Keep the shared frame interior odd for the one-column arrows.
 		if width < 48 {
-			columns = 8 // Compact 12-hour time, e.g. 11:04p.
+			columns = 12
 		}
 	}
 	if rowsPerDay == 1 {
 		columns += len(timeAxisDayFormat) + 1
 	}
 	return columns
+}
+
+func historyButtonRows(height int) int {
+	if height >= 9 {
+		return 3
+	}
+	return 1
 }
 
 func historyTimeLabel(at time.Time, clock string, width int) string {
@@ -132,27 +139,66 @@ func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width in
 	for y := top; y < bottom; y++ {
 		c.draw(left, y, 1, "│", borderStyle)
 	}
-	labelX := left + 1
-	available := width - labelX - 1
-	button := func(y int, glyph, label string, target transcriptPosition, style tcell.Style) {
-		labelWidth := textwidth.StringWidth(label)
-		if available < labelWidth {
-			return
-		}
-		c.draw(left, y, 1, glyph, style)
-		c.draw(labelX, y, available, label, style)
+	boxX := left + 2
+	columns := historyTimelineWidth(width, clock, minRowsPerDay)
+	boxRight := left + columns - 2
+	innerWidth := boxRight - boxX - 1
+	frameWidth := boxRight - boxX + 1
+	rule := strings.Repeat("─", innerWidth)
+	hitAt := func(x, y, cells int, target transcriptPosition) {
 		if c.historyTimeline.open {
 			pane.historyHits = append(pane.historyHits, transcriptHistoryHit{
-				x: pane.x + left, y: pane.y + y, width: labelWidth + 1, target: target,
+				x: pane.x + x, y: pane.y + y, width: cells, target: target,
 			})
 		}
 	}
-	button(top, "↑", local("First", "最初"), transcriptPosition{item: historyOldest}, baseStyle)
-	if bottom-top < 2 {
+	frameAt := func(start, end int, style tcell.Style) {
+		for y := start; y < end; y++ {
+			switch {
+			case end-start == 1:
+				c.draw(boxX, y, 1, "[", style)
+				c.draw(boxRight, y, 1, "]", style)
+			case y == start:
+				c.draw(boxX, y, frameWidth, "╭"+rule+"╮", style)
+			case y == end-1:
+				c.draw(boxX, y, frameWidth, "╰"+rule+"╯", style)
+			default:
+				c.draw(boxX, y, 1, "│", style)
+				c.draw(boxRight, y, 1, "│", style)
+			}
+		}
+	}
+	labelAt := func(y int, label string, target transcriptPosition, style tcell.Style) int {
+		cells := textwidth.StringWidth(label)
+		x := boxX + 1 + (innerWidth-cells)/2
+		if cells > innerWidth || x+cells > width-1 {
+			return -1
+		}
+		c.draw(x, y, cells, label, style)
+		hitAt(x, y, cells, target)
+		return x
+	}
+	buttonRows := historyButtonRows(bottom - top)
+	buttonStyle := baseStyle.Foreground(inkColor(ink.Accent)).Background(inkColor(ink.Raised)).Bold(true)
+	buttonAt := func(start int, label string, target transcriptPosition) {
+		if boxRight >= width-1 {
+			return
+		}
+		for y := start; y < start+buttonRows; y++ {
+			paintRow(c.screen, boxX, y, frameWidth, buttonStyle)
+			hitAt(boxX, y, frameWidth, target)
+		}
+		frameAt(start, start+buttonRows, buttonStyle)
+		cells := textwidth.StringWidth(label)
+		c.draw(boxX+1+(innerWidth-cells)/2, start+buttonRows/2, cells, label, buttonStyle)
+	}
+	buttonAt(top, "⤒", transcriptPosition{item: historyOldest})
+	if bottom-top < 2*buttonRows {
 		return
 	}
-	button(bottom-1, "↓", local("End", "最新"), transcriptPosition{item: historyLatest}, baseStyle)
-	span := bottom - top - 2
+	buttonAt(bottom-buttonRows, "⤓", transcriptPosition{item: historyLatest})
+	daysTop, daysBottom := top+buttonRows, bottom-buttonRows
+	span := daysBottom - daysTop
 	count := min(len(days), span/minRowsPerDay)
 	if count == 0 {
 		return
@@ -161,53 +207,82 @@ func (c *chat) drawHistoryTimeline(pane *paneScreen, top, bottom, left, width in
 	maxOffset := len(days) - count
 	first := min(history.dayOffset, maxOffset)
 	history.dayOffset = first
-	if history.open && maxOffset > 0 && available >= historyTimelineWidth(width, clock, minRowsPerDay)-2 {
+	if history.open && maxOffset > 0 && width-left >= columns {
 		pane.historyRail = transcriptHistoryRail{
-			paneBounds: paneBounds{x: pane.x + left, y: pane.y + top + 1, width: width - left, height: span},
+			paneBounds: paneBounds{x: pane.x + left, y: pane.y + daysTop, width: width - left, height: span},
 			maxOffset:  maxOffset,
 		}
 		if first > 0 {
-			c.draw(width-1, top+1, 1, "↑", chartDim)
+			c.draw(width-1, daysTop, 1, "↑", chartDim)
 		}
 		if first < maxOffset {
 			arrow := "↓"
 			if span == 1 && first > 0 {
 				arrow = "↕"
 			}
-			c.draw(width-1, bottom-2, 1, arrow, chartDim)
+			c.draw(width-1, daysBottom-1, 1, arrow, chartDim)
 		}
 	}
 	current := sort.Search(len(days), func(i int) bool { return days[i][0] >= history.focusItem }) - 1
 	for i, items := range days[first : first+count] {
-		start := top + 1 + span*i/count
-		end := top + 1 + span*(i+1)/count
+		start := daysTop + span*i/count
+		end := daysTop + span*(i+1)/count
 		style := baseStyle.Foreground(inkColor(timeAxisDayColor(first + i)))
-		for y := start; y < end; y++ {
-			c.draw(left, y, 1, "│", style)
-		}
-		glyph, dateStyle := "╞", style
-		if first+i == current {
-			glyph, dateStyle = "◆", style.Bold(true)
-		}
+		frameAt(start, end, borderStyle)
+		locatorY := start
 		entry := c.items[items[0]]
 		target := transcriptPosition{item: items[0] + 1, id: entry.ID}
 		date := entry.at.Local().Format(timeAxisDayFormat)
-		timeRows := end - start - 1
-		if timeRows == 0 {
-			button(start, glyph, date+" "+historyTimeLabel(entry.at, clock, width), target, dateStyle)
-			continue
+		timeRows := end - start - 2
+		if end-start <= 2 {
+			timeRows = end - start - 1
 		}
-		button(start, glyph, date, target, dateStyle)
+		if timeRows == 0 {
+			stamp := historyTimeLabel(entry.at, clock, width)
+			label := date + " " + stamp
+			if x := labelAt(start, label, target, chartDim); x >= 0 {
+				c.draw(x, start, len(date), date, style.Bold(true))
+			}
+		} else {
+			labelAt(start, date, target, style.Bold(true))
+		}
 		ticks := min(timeRows, len(items))
 		for tick := range ticks {
-			y, index := start+1+(timeRows-1)/2, items[0]
+			// The heading already jumps to the first entry. With room for
+			// just one time tick, offer a point inside the day as well.
+			y, index := start+1+(timeRows-1)/2, items[len(items)/2]
 			if ticks > 1 {
 				y = start + 1 + tick*(timeRows-1)/(ticks-1)
 				index = items[tick*(len(items)-1)/(ticks-1)]
 			}
 			entry := c.items[index]
-			button(y, "├", historyTimeLabel(entry.at, clock, width), transcriptPosition{item: index + 1, id: entry.ID}, style)
+			labelAt(y, historyTimeLabel(entry.at, clock, width), transcriptPosition{item: index + 1, id: entry.ID}, chartDim)
+			if index+1 <= history.focusItem {
+				locatorY = y
+			}
 		}
+		if first+i == current && boxRight < width-1 {
+			drawHistoryHighlight(pane, boxX+1, locatorY, innerWidth, timeAxisDayColor(first+i), history.open)
+		}
+	}
+}
+
+func drawHistoryHighlight(pane *paneScreen, x, y, width int, accent visual.RGB, open bool) {
+	now := pane.transcriptFrameAt
+	animating := open && !now.IsZero()
+	pane.historyHighlighting = animating
+	background := visual.Mix(ink.Raised, accent, .28)
+	sweep := visual.Sweep{Duration: 1200 * time.Millisecond, Radius: 2.5}
+	band := sweep.Loop(time.Duration(now.UnixNano()), 650*time.Millisecond, width)
+	for col := range width {
+		fg, bg := ink.Text, background
+		if animating {
+			strength := band.Strength(col)
+			fg = visual.Mix(fg, accent, .4*strength)
+			bg = visual.Mix(bg, accent, .38*strength)
+		}
+		r, combining, _, _ := pane.GetContent(x+col, y)
+		pane.SetContent(x+col, y, r, combining, baseStyle.Foreground(inkColor(fg)).Background(inkColor(bg)).Bold(true))
 	}
 }
 
