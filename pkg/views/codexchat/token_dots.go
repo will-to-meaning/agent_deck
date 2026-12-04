@@ -2,6 +2,7 @@ package codexchat
 
 import (
 	"math"
+
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -11,23 +12,20 @@ import (
 )
 
 const tokenDotFlight = 230 * time.Millisecond
+const tokenDotRadix = 100
 
 type tokenDotMeter struct {
-	unit                  int64
-	lastInput, lastOutput int64
-	input, output         tokenDotSide
-	flight                tokenDotAnimation
+	initialized   bool
+	input, output tokenDotSide
+	flight        tokenDotAnimation
 }
 
-type tokenDotSide struct {
-	settled, target int
-	pulse           bool
-}
+type tokenDotSide struct{ settled, target int64 }
 
 type tokenDotAnimation struct {
 	started   time.Time
 	direction int
-	addsDot   bool
+	unit      int64
 }
 
 func (c *chat) drawTokenTotals(y, width int, heading string, sample core.CodexTokenSample) {
@@ -60,43 +58,27 @@ func (c *chat) drawTokenTotals(y, width int, heading string, sample core.CodexTo
 	}
 }
 
-// Both directions use the same scale, rounded up to a 1/2/5 step that
-// fits even the larger total in the available dots on one side.
-func tokenDotUnit(largest int64, capacity int) int64 {
-	minimum := max(1, (largest-1)/int64(capacity)+1)
-	power := int64(math.Pow10(int(math.Log10(float64(minimum)))))
-	for _, multiplier := range []int64{1, 2, 5, 10} {
-		if power >= (minimum-1)/multiplier+1 {
-			if power > math.MaxInt64/multiplier {
-				return minimum
-			}
-			return power * multiplier
-		}
+// An int64 has at most ten base-100 digits, including the units digit.
+type tokenDigits [10]int
+
+func splitTokenDigits(tokens int64) (digits tokenDigits) {
+	for level := 0; tokens > 0; level++ {
+		digits[level] = int(tokens % tokenDotRadix)
+		tokens /= tokenDotRadix
 	}
-	return minimum
+	return digits
 }
 
-func tokenDotCount(tokens, unit int64) int {
-	if tokens == 0 {
-		return 0
-	}
-	return int((tokens-1)/unit + 1)
-}
+// Both palettes run from the highest displayed denomination down.
+var inputDotPalette = [...]int32{0x508CFF, 0x41AEFF, 0x49D1F2, 0x8CE9E5, 0xD8FFFF}
+var outputDotPalette = [...]int32{0xFF5058, 0xFF753F, 0xFFA139, 0xFFD453, 0xFFF0AD}
 
-func (s *tokenDotSide) setTarget(tokens, last, unit, previousUnit int64) {
-	if unit != previousUnit {
-		visible := last
-		if s.settled < s.target {
-			visible = int64(s.settled) * previousUnit
-		}
-		s.settled = tokenDotCount(visible, unit)
+func tokenLevelColor(rank, direction int) tcell.Color {
+	if direction > 0 {
+		return tcell.NewHexColor(outputDotPalette[rank])
 	}
-	s.target = tokenDotCount(tokens, unit)
-	s.settled = min(s.settled, s.target)
-	s.pulse = s.settled == s.target && (s.pulse || tokens > last)
+	return tcell.NewHexColor(inputDotPalette[rank])
 }
-
-func (s tokenDotSide) pending() bool { return s.settled < s.target || s.pulse }
 
 func (m *tokenDotMeter) side(direction int) *tokenDotSide {
 	if direction > 0 {
@@ -111,22 +93,24 @@ func (m *tokenDotMeter) advance(now time.Time) {
 		if now.Sub(f.started) < tokenDotFlight {
 			return
 		}
-		side := m.side(f.direction)
-		if f.addsDot && side.settled < side.target {
-			side.settled++
-		}
+		m.side(f.direction).settled += f.unit
 		f.started = time.Time{}
 	}
-	// Alternate when both sides are waiting so neither can block the other.
 	direction := -1
-	if m.output.pending() && (f.direction < 0 || !m.input.pending()) {
+	if m.output.target > m.output.settled && (f.direction < 0 || m.input.target == m.input.settled) {
 		direction = 1
 	}
 	side := m.side(direction)
-	if side.pending() {
-		*f = tokenDotAnimation{started: now, direction: direction, addsDot: side.settled < side.target}
-		side.pulse = false
+	delta := side.target - side.settled
+	if delta <= 0 {
+		return
 	}
+	// Large reports can arrive as a single dot of a higher denomination.
+	unit := int64(1)
+	for unit <= delta/tokenDotRadix {
+		unit *= tokenDotRadix
+	}
+	*f = tokenDotAnimation{started: now, direction: direction, unit: unit}
 }
 
 func (c *chat) drawTokenDots(y, width int, sample core.CodexTokenSample) {
@@ -135,69 +119,78 @@ func (c *chat) drawTokenDots(y, width int, sample core.CodexTokenSample) {
 	if columns < 1 {
 		return
 	}
-	unit := tokenDotUnit(max(sample.Input, sample.Output), columns*8)
 	pane, _ := c.screen.(*paneScreen)
 	var now time.Time
 	if pane != nil {
 		now = pane.transcriptFrameAt
 	}
 	m := &c.tokenDots
-	if now.IsZero() || m.unit == 0 {
-		input, output := tokenDotCount(sample.Input, unit), tokenDotCount(sample.Output, unit)
-		m.input = tokenDotSide{settled: input, target: input}
-		m.output = tokenDotSide{settled: output, target: output}
-		m.flight = tokenDotAnimation{}
-	} else {
-		if unit != m.unit {
-			m.flight.started = time.Time{}
-		}
-		m.input.setTarget(sample.Input, m.lastInput, unit, m.unit)
-		m.output.setTarget(sample.Output, m.lastOutput, unit, m.unit)
-		m.advance(now)
+	if now.IsZero() || !m.initialized || sample.Input < m.input.target || sample.Output < m.output.target {
+		*m = tokenDotMeter{initialized: true, input: tokenDotSide{sample.Input, sample.Input}, output: tokenDotSide{sample.Output, sample.Output}}
 	}
-	m.unit = unit
-	m.lastInput, m.lastOutput = sample.Input, sample.Output
-	f := m.flight
-	flying := !f.started.IsZero()
+	m.input.target, m.output.target = sample.Input, sample.Output
+	m.advance(now)
 	if pane != nil {
-		pane.tokenDotsAnimating = flying
+		pane.tokenDotsAnimating = !m.flight.started.IsZero()
 	}
-
 	c.screen.SetContent(center, y, '│', nil, chartDim)
-	c.drawTokenDotSide(m.input.settled, center, y, -1, inputColor)
-	c.drawTokenDotSide(m.output.settled, center, y, 1, outputColor)
-	if flying {
-		index := m.side(f.direction).settled
-		if !f.addsDot {
-			index = max(0, index-1)
+	for _, direction := range []int{-1, 1} {
+		side := m.side(direction)
+		digits := splitTokenDigits(side.settled)
+		highest := len(digits) - 1
+		for highest > 0 && digits[highest] == 0 {
+			highest--
 		}
-		color := inputColor
-		if f.direction > 0 {
-			color = outputColor
+		landing := -1
+		progress := 0.0
+		if f := m.flight; direction == f.direction && !f.started.IsZero() {
+			progress = min(1, float64(now.Sub(f.started))/float64(tokenDotFlight))
+			landing = 0
+			for unit := f.unit; unit > 1; unit /= tokenDotRadix {
+				landing++
+			}
+			// Shrink each full lower band toward the higher dot it promotes.
+			for digits[landing] == tokenDotRadix-1 {
+				digits[landing] = int(math.Round(float64(digits[landing]) * (1 - visual.EaseInOutCubic(progress))))
+				landing++
+			}
 		}
-		c.drawIncomingTokenDot(index, center, y, width, f.direction, color, now.Sub(f.started))
-	}
-}
-
-func (c *chat) drawTokenDotSide(settled, center, y, direction int, color tcell.Color) {
-	style := baseStyle.Foreground(color)
-	for i := 0; i*8 < settled; i++ {
-		c.screen.SetContent(center+direction*(i+1), y, brailleDots(settled-i*8, direction < 0), nil, style)
-	}
-}
-
-func (c *chat) drawIncomingTokenDot(i, center, y, width, direction int, color tcell.Color, elapsed time.Duration) {
-	progress := min(1, float64(elapsed)/float64(tokenDotFlight))
-	edge := 1
-	if direction > 0 {
-		edge = width - 2
-	}
-	point := transcriptParticle{
-		origin: transcriptPoint{edge, y},
-		target: transcriptPoint{center + direction*(i/8+1), y},
-	}.position(progress)
-	if glyph, _, _, _ := c.screen.GetContent(point.x, point.y); glyph == ' ' || glyph == 0 {
-		fade := visual.Mix(ink.Background, visual.RGB(color.Hex()), min(1, .55+progress*2))
-		c.screen.SetContent(point.x, point.y, '⠂', nil, baseStyle.Foreground(inkColor(fade)))
+		highest = max(highest, landing)
+		lowest := max(0, highest-len(inputDotPalette)+1)
+		offset, landingColumn := 0, 0
+		for level := highest; level >= lowest; level-- {
+			if level == landing {
+				landingColumn = offset + digits[level]/8
+			}
+			for count := digits[level]; count > 0; count -= 8 {
+				if offset < columns {
+					c.screen.SetContent(center+direction*(offset+1), y, brailleDots(count, direction < 0), nil, baseStyle.Foreground(tokenLevelColor(highest-level, direction)))
+				}
+				offset++
+			}
+		}
+		hidden := false
+		for _, count := range digits[:lowest] {
+			hidden = hidden || count != 0
+		}
+		if landing >= 0 && landing < lowest {
+			landingColumn = offset
+		}
+		if offset > columns || hidden {
+			c.screen.SetContent(center+direction*min(columns, offset+1), y, '…', nil, chartDim)
+		}
+		if landing >= 0 {
+			edge := 1
+			if direction > 0 {
+				edge = width - 2
+			}
+			point := transcriptParticle{origin: transcriptPoint{edge, y}, target: transcriptPoint{center + direction*(1+min(landingColumn, columns-1)), y}}.position(progress)
+			glyph, _, _, _ := c.screen.GetContent(point.x, y)
+			if glyph == ' ' || glyph == 0 {
+				glyph = '⠂'
+			}
+			fade := visual.Mix(ink.Background, visual.RGB(tokenLevelColor(min(highest-landing, len(inputDotPalette)-1), direction).Hex()), min(1, .55+progress*2))
+			c.screen.SetContent(point.x, y, glyph, nil, baseStyle.Foreground(inkColor(fade)).Bold(true))
+		}
 	}
 }

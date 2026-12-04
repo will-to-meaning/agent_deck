@@ -218,12 +218,12 @@ func TestPaneTokenDotsGrowInOppositeDirections(t *testing.T) {
 	c.drawTokenDots(4, 60, initial)
 	glyph, _, style, _ := screen.GetContent(29, 4)
 	fg, _, _ := style.Decompose()
-	if glyph != '⣿' || fg != inputColor {
+	if glyph != '⣿' || fg != tokenLevelColor(0, -1) {
 		t.Fatal("input should start immediately to the left of center in its own color")
 	}
 	glyph, _, style, _ = screen.GetContent(31, 4)
 	fg, _, _ = style.Decompose()
-	if glyph != '⠁' || fg != outputColor {
+	if glyph != '⠁' || fg != tokenLevelColor(0, 1) {
 		t.Fatal("output should start immediately to the right of center in its own color")
 	}
 	updated := core.CodexTokenSample{Input: 10, Output: 2}
@@ -266,64 +266,39 @@ func TestPaneTokenDotsGrowInOppositeDirections(t *testing.T) {
 	}
 }
 
-func TestPaneTokenDotsQueueNewPointsAtUpdatedScale(t *testing.T) {
+func TestTokenDotsCarryAcrossLevels(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
 		t.Fatal(err)
 	}
 	defer screen.Fini()
-	screen.SetSize(60, 20)
-	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: 60, height: 20}, transcriptFrameAt: time.Now()}
-	c := &chat{screen: pane}
-	c.drawTokenDots(4, 60, core.CodexTokenSample{Input: 216})
-	c.drawTokenDots(4, 60, core.CodexTokenSample{Input: 220})
-	if m := c.tokenDots; m.unit != 2 || m.input.settled != 108 || m.input.target != 110 || !m.flight.addsDot {
-		t.Fatalf("the new scale should redraw existing usage and queue only the increase, got %+v", m)
-	}
-}
-
-func TestPaneTokenDotsShowActivityBelowOnePoint(t *testing.T) {
-	screen := tcell.NewSimulationScreen("UTF-8")
-	if err := screen.Init(); err != nil {
-		t.Fatal(err)
-	}
-	defer screen.Fini()
-	const width = 60
-	screen.SetSize(width, 20)
+	screen.SetSize(80, 20)
 	now := time.Now()
-	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: width, height: 20}, transcriptFrameAt: now}
+	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: 80, height: 20}, transcriptFrameAt: now}
 	c := &chat{screen: pane}
-	initial := core.CodexTokenSample{Input: 5_001, Output: 2_501}
-	c.drawTokenDots(4, width, initial)
-	oldInput, oldOutput := c.tokenDots.input.settled, c.tokenDots.output.settled
-	updated := core.CodexTokenSample{Input: 5_002, Output: 2_502}
-	c.drawTokenDots(4, width, updated)
-	if c.tokenDots.input.settled != oldInput || c.tokenDots.output.settled != oldOutput ||
-		c.tokenDots.flight.direction != -1 || c.tokenDots.flight.addsDot || !c.tokenDots.output.pulse || !pane.tokenDotsAnimating {
-		t.Fatal("both sides should queue activity without incrementing their bars")
+	c.drawTokenDots(4, 80, core.CodexTokenSample{Input: 9999, Output: 123})
+	_, _, hundreds, _ := screen.GetContent(41, 4)
+	_, _, ones, _ := screen.GetContent(42, 4)
+	if hundreds == ones {
+		t.Fatal("mixed denominations must use different colors")
+	}
+	sample := core.CodexTokenSample{Input: 10000, Output: 123}
+	c.drawTokenDots(4, 80, sample)
+	pane.transcriptFrameAt = now.Add(tokenDotFlight / 2)
+	screen.Clear()
+	c.drawTokenDots(4, 80, sample)
+	if glyph, _, _, _ := screen.GetContent(18, 4); glyph == '⣿' {
+		t.Fatal("lower bands should contract before the carry lands")
 	}
 	pane.transcriptFrameAt = now.Add(tokenDotFlight)
-	c.drawTokenDots(4, width, updated)
-	if !pane.tokenDotsAnimating || c.tokenDots.flight.direction != 1 || c.tokenDots.flight.addsDot {
-		t.Fatal("the output pulse should begin when the input pulse ends")
-	}
-	pane.transcriptFrameAt = now.Add(2 * tokenDotFlight)
-	c.drawTokenDots(4, width, updated)
-	if pane.tokenDotsAnimating || c.tokenDots.input.settled != oldInput || c.tokenDots.output.settled != oldOutput {
-		t.Fatal("activity should finish without adding phantom points or replaying on redraw")
-	}
-
-	c.drawTokenTotals(3, width, "▸ TOKENS [F3]", updated)
-	var center strings.Builder
-	for x := width/2 - 3; x <= width/2+4; x++ {
-		r, _, _, _ := screen.GetContent(x, 3)
-		center.WriteRune(r)
-	}
-	if center.String() != "IN │ OUT" {
-		t.Fatalf("the labels should face one another on the center line, got %q", center.String())
+	screen.Clear()
+	c.drawTokenDots(4, 80, sample)
+	glyph, _, style, _ := screen.GetContent(39, 4)
+	fg, _, _ := style.Decompose()
+	if glyph != brailleDots(1, true) || fg != tokenLevelColor(0, -1) || c.tokenDots.input.settled != 10000 || pane.tokenDotsAnimating {
+		t.Fatal("the cascading carry should settle as one 10K dot")
 	}
 }
-
 func TestWorkspaceMenuTogglesTokenChartInline(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
