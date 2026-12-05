@@ -110,3 +110,58 @@ func TestSlashPanelUsesTheTranscriptDividerAndAlignedDescriptions(t *testing.T) 
 		t.Fatal("the divider should reach the full panel height")
 	}
 }
+
+func TestSlashMenuScrollsOnlyWhenSelectionLeavesTheWindow(t *testing.T) {
+	const count, rows = 9, 4
+	start := 0
+	for _, step := range []struct{ selected, want int }{
+		{1, 0}, {2, 0}, {3, 0}, {4, 1}, {5, 2}, {4, 2}, {3, 2}, {2, 2}, {1, 1}, {0, 0},
+		{8, 5}, {0, 0},
+	} {
+		start = slashWindowStart(start, step.selected, count, rows)
+		if start != step.want {
+			t.Fatalf("selection %d: list starts at %d, want %d", step.selected, start, step.want)
+		}
+	}
+}
+
+func TestSlashPanelClosingUsesTheSameSpeedRampAsOpening(t *testing.T) {
+	now := time.Now()
+	opening := &slashPanel{openedAt: now}
+	closing := &slashPanel{openedAt: now, from: 1, closing: true}
+	previous := 0.0
+	var speeds []float64
+	for step := range 9 {
+		at := now.Add(time.Duration(step) * slashPanelDuration / 8)
+		up, active := opening.visibility(at)
+		down, closingActive := closing.visibility(at)
+		if up+down != 1 || active != closingActive {
+			t.Fatalf("step %d: opening and closing should have mirrored progress", step)
+		}
+		if step > 0 {
+			speeds = append(speeds, up-previous)
+		}
+		previous = up
+	}
+	if !(speeds[0] < speeds[1] && speeds[1] < speeds[2] && speeds[2] < speeds[3] &&
+		speeds[4] > speeds[5] && speeds[5] > speeds[6] && speeds[6] > speeds[7]) {
+		t.Fatalf("speed should ramp up and down: %v", speeds)
+	}
+	if rows, animating := closing.height(10, time.Time{}); rows != 0 || animating {
+		t.Fatal("closing should be immediate when animations are disabled")
+	}
+}
+
+func TestClosingSlashReleasesInputButKeepsSlidingPanel(t *testing.T) {
+	c := &chat{}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{c}}, slash: &slashMenu{pane: c, openedAt: time.Now().Add(-slashPanelDuration)}}
+	shown := v.visibleSlashPanel(time.Now())
+	shown.offset = 3
+	v.closeSlash()
+	if v.slash != nil || v.slashClosing == nil || v.slashClosing.pane != c || v.slashClosing.offset != 3 {
+		t.Fatal("closing should release the menu input and keep the displayed pane during the transition")
+	}
+	if panel := v.visibleSlashPanel(v.slashClosing.openedAt.Add(slashPanelDuration)); panel != nil {
+		t.Fatal("the closing snapshot should disappear once the animation completes")
+	}
+}

@@ -13,7 +13,6 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
-	visual "github.com/will-to-meaning/terminal_visuals"
 )
 
 type slashCommand struct {
@@ -62,6 +61,7 @@ type slashMenu struct {
 	lines            []string
 	waiting          bool
 	openedAt         time.Time
+	openedFrom       float64
 }
 
 func (v *workspaceView) beginSlash() bool {
@@ -79,7 +79,14 @@ func (v *workspaceView) beginSlash() bool {
 		}
 		pane.listSlashSkills()
 	}
-	v.slash = &slashMenu{pane: pane, openedAt: time.Now()}
+	now := time.Now()
+	from := 0.0
+	if closing := v.slashClosing; closing != nil && closing.pane == pane && !w.motionOff {
+		from, _ = closing.visibility(now)
+	}
+	v.slashClosing = nil
+	v.slashShown = nil
+	v.slash = &slashMenu{pane: pane, openedAt: now, openedFrom: from}
 	return true
 }
 
@@ -154,7 +161,7 @@ func (v *workspaceView) handleSlash(event *tcell.EventKey) error {
 		return nil
 	}
 	if event.Key() == tcell.KeyEscape || event.Key() == tcell.KeyCtrlC {
-		v.slash = nil
+		v.closeSlash()
 		return nil
 	}
 	if m.title != "" {
@@ -165,7 +172,7 @@ func (v *workspaceView) handleSlash(event *tcell.EventKey) error {
 			m.offset = min(max(0, len(m.lines)-1), m.offset+1)
 		case tcell.KeyEnter:
 			if !m.waiting {
-				v.slash = nil
+				v.closeSlash()
 			}
 		}
 		return nil
@@ -177,19 +184,19 @@ func (v *workspaceView) handleSlash(event *tcell.EventKey) error {
 			m.pane.draft = []rune("/" + string(m.query))
 			m.pane.cursor = len(m.pane.draft)
 			m.pane.mu.Unlock()
-			v.slash = nil
+			v.closeSlash()
 		}
 	case tcell.KeyRune:
 		if unicode.IsPrint(event.Rune()) {
 			m.query = append(m.query, event.Rune())
-			m.selected = 0
+			m.selected, m.offset = 0, 0
 		}
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if len(m.query) == 0 {
-			v.slash = nil
+			v.closeSlash()
 		} else {
 			m.query = m.query[:len(m.query)-1]
-			m.selected = 0
+			m.selected, m.offset = 0, 0
 		}
 	case tcell.KeyUp, tcell.KeyDown, tcell.KeyEnter, tcell.KeyTab:
 		choices := m.commands()
@@ -204,13 +211,13 @@ func (v *workspaceView) handleSlash(event *tcell.EventKey) error {
 			m.selected = (m.selected + 1) % len(choices)
 		case tcell.KeyTab:
 			m.query = []rune(choices[m.selected].name + " ")
-			m.selected = 0
+			m.selected, m.offset = 0, 0
 		case tcell.KeyEnter:
 			_, args, _ := splitSlashQuery(string(m.query))
 			choice := choices[m.selected]
 			if args == "" && choice.unavailable(m.pane) == "" && (strings.HasPrefix(choice.usage, "<") || choice.usage == "confirm") {
 				m.query = []rune(choice.name + " ")
-				m.selected = 0
+				m.selected, m.offset = 0, 0
 				return nil
 			}
 			return v.runSlash(choice, args)
@@ -223,9 +230,52 @@ func (m *slashMenu) show(title string, lines ...string) {
 	m.title, m.lines, m.offset, m.waiting = title, lines, 0, false
 }
 
+// Keep both transitions at rest at the endpoints, with a continuous speed ramp.
 const slashPanelDuration = 280 * time.Millisecond
 
+func (v *workspaceView) closeSlash() {
+	if v.slash == nil {
+		return
+	}
+	v.slash = nil
+	shown := v.slashShown
+	v.slashShown = nil
+	if v.workspace.motionOff || shown == nil {
+		v.slashClosing = nil
+		return
+	}
+	now := time.Now()
+	visible, _ := shown.visibility(now)
+	if visible <= 0 {
+		return
+	}
+	snapshot := *shown
+	snapshot.menu = nil
+	snapshot.openedAt = now
+	snapshot.from = visible
+	snapshot.closing = true
+	v.slashClosing = &snapshot
+}
+
+func (v *workspaceView) visibleSlashPanel(now time.Time) *slashPanel {
+	if v.slash != nil {
+		v.slashShown = v.slash.panel()
+		return v.slashShown
+	}
+	if closing := v.slashClosing; closing != nil && !v.workspace.motionOff {
+		if _, active := closing.visibility(now); active {
+			return closing
+		}
+	}
+	v.slashClosing = nil
+	return nil
+}
+
 type slashPanel struct {
+	pane             *chat
+	from             float64
+	closing          bool
+	menu             *slashMenu
 	query, hint      string
 	choices          []slashCommand
 	lines            []string
@@ -236,7 +286,7 @@ type slashPanel struct {
 
 func (m *slashMenu) panel() *slashPanel {
 	p := &slashPanel{
-		query: "/" + string(m.query), openedAt: m.openedAt,
+		pane: m.pane, menu: m, query: "/" + string(m.query), openedAt: m.openedAt, from: m.openedFrom,
 		hint: local("↑↓ Select · Tab Complete · Enter Run · Esc Close", "↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭"),
 	}
 	if m.title != "" {
@@ -259,11 +309,22 @@ func (m *slashMenu) panel() *slashPanel {
 
 func (p *slashPanel) height(available int, now time.Time) (rows int, animating bool) {
 	rows = min(12, max(0, available))
-	if now.IsZero() || p.openedAt.IsZero() || rows == 0 {
-		return rows, false
+	visible, animating := p.visibility(now)
+	return int(math.Round(float64(rows) * visible)), animating && rows > 0
+}
+
+func (p *slashPanel) visibility(now time.Time) (float64, bool) {
+	to := 1.0
+	if p.closing {
+		to = 0
+	}
+	if now.IsZero() || p.openedAt.IsZero() {
+		return to, false
 	}
 	progress := min(1, max(0, float64(now.Sub(p.openedAt))/float64(slashPanelDuration)))
-	return int(math.Round(float64(rows) * visual.EaseInOutCubic(progress))), progress < 1
+	// Quintic smoothstep gives zero speed and acceleration at both ends.
+	eased := progress * progress * progress * (10 + progress*(-15+6*progress))
+	return p.from + (to-p.from)*eased, progress < 1
 }
 
 func slashPanelText(screen tcell.Screen, x, y, width int, value string, style tcell.Style) {
@@ -288,7 +349,15 @@ func (p *slashPanel) draw(screen tcell.Screen, width, top, rows int) {
 		return
 	}
 	selected := min(p.selected, len(p.choices)-1)
-	start := max(0, min(selected, len(p.choices)-rows))
+	start := p.offset
+	if p.menu != nil {
+		start = p.menu.offset
+	}
+	start = slashWindowStart(start, selected, len(p.choices), rows)
+	p.offset = start
+	if p.menu != nil {
+		p.menu.offset = start
+	}
 	for i, command := range p.choices[start:min(len(p.choices), start+rows)] {
 		y := top + i
 		commandStyle, detailStyle := baseStyle.Foreground(inkColor(ink.Text)), chartDim
@@ -305,6 +374,17 @@ func (p *slashPanel) draw(screen tcell.Screen, width, top, rows int) {
 		}
 		slashPanelText(screen, detailX, y, width-2-detailX, detail, detailStyle)
 	}
+}
+
+func slashWindowStart(start, selected, count, rows int) int {
+	start = max(0, min(start, count-rows))
+	if selected < start {
+		return selected
+	}
+	if selected >= start+rows {
+		return selected - rows + 1
+	}
+	return start
 }
 
 func (p *slashPanel) drawQuery(screen tcell.Screen, width, y int) {
@@ -324,11 +404,10 @@ func (p *slashPanel) drawQuery(screen tcell.Screen, width, y int) {
 	}
 }
 
-func (v *workspaceView) drawEmptySlash(width, height int, now time.Time) {
-	if v.slash == nil {
+func (v *workspaceView) drawEmptySlash(p *slashPanel, width, height int, now time.Time) {
+	if p == nil {
 		return
 	}
-	p := v.slash.panel()
 	if v.workspace.motionOff {
 		now = time.Time{}
 	}
@@ -341,8 +420,10 @@ func (v *workspaceView) drawEmptySlash(width, height int, now time.Time) {
 	}
 	slashPanelText(v.screen, 2, top, width-4, strings.Repeat("─", width-4), borderStyle)
 	p.draw(v.screen, width, top+1, rows)
-	p.drawQuery(v.screen, width, bottom+1)
-	slashPanelText(v.screen, 2, bottom+2, width-4, p.hint, chartDim)
+	if !p.closing {
+		p.drawQuery(v.screen, width, bottom+1)
+		slashPanelText(v.screen, 2, bottom+2, width-4, p.hint, chartDim)
+	}
 }
 
 func slashCommandLabel(c slashCommand) string {

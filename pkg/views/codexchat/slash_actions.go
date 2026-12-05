@@ -56,7 +56,7 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 		m.show("/config", fmt.Sprintf(local("Hide unavailable commands: %t", "隐藏不可用命令：%t"), current), local("/config available · Only available commands", "/config available · 只显示可用命令"), local("/config all · Show all commands", "/config all · 显示全部命令"))
 		return nil
 	case "cloud", "cloud-environment":
-		v.slash = nil
+		v.closeSlash()
 		if err := openSlashURL("https://chatgpt.com/codex"); err != nil {
 			v.message = err.Error()
 		} else if name == "cloud-environment" {
@@ -64,7 +64,7 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 		}
 		return nil
 	case "project", "local":
-		v.slash = nil
+		v.closeSlash()
 		source := core.CurrentSource()
 		kind, home := source.Kind(), source.Dir()
 		if c != nil {
@@ -88,18 +88,18 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 		if c != nil {
 			kind, home = c.agentKind(), c.home
 		}
-		v.slash = nil
+		v.closeSlash()
 		w.openFor(kind, project, home, nil)
 		return nil
 	case "new", "side":
 		if name == "side" {
 			w.split, w.sidebar = true, false
 		}
-		v.slash = nil
+		v.closeSlash()
 		w.openFor(c.agentKind(), c.project, c.home, nil)
 		return nil
 	case "model":
-		v.slash = nil
+		v.closeSlash()
 		if args != "" {
 			v.stageModel(w.active, args)
 			return nil
@@ -127,7 +127,7 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 			}
 		}
 		w.tabs, w.active = slices.Insert(w.tabs, index, c), index
-		v.slash = nil
+		v.closeSlash()
 		return nil
 	case "init":
 		path := filepath.Join(c.project, "AGENTS.md")
@@ -186,7 +186,7 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 		c.draft = []rune(input)
 		c.cursor = len(c.draft)
 		c.mu.Unlock()
-		v.slash = nil
+		v.closeSlash()
 		return nil
 	}
 	if strings.HasPrefix(name, "$") {
@@ -194,7 +194,7 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 		c.draft = []rune(strings.TrimSpace(name + " " + args))
 		c.cursor = len(c.draft)
 		c.mu.Unlock()
-		v.slash = nil
+		v.closeSlash()
 		return nil
 	}
 	c.mu.Lock()
@@ -216,7 +216,7 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 		p := c.prompts[i]
 		copy(c.prompts[1:i+1], c.prompts[:i])
 		c.prompts[0] = p
-		v.slash = nil
+		v.closeSlash()
 	case "status":
 		id := c.threadID
 		if id == "" {

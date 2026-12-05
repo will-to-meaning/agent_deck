@@ -360,7 +360,9 @@ func (w *workspace) wake() {
 }
 
 type workspaceView struct {
-	slash               *slashMenu
+	slashShown, slashClosing *slashPanel
+	slash                    *slashMenu
+
 	modelToast          string
 	modelToastUntil     time.Time
 	workspace           *workspace

@@ -60,7 +60,7 @@ func (c *chat) render() {
 	}
 	slashRows := 0
 	if slash != nil {
-		slashRows, pane.slashOpening = slash.height((transcriptBottom-3)/2, pane.transcriptFrameAt)
+		slashRows, pane.slashAnimating = slash.height((transcriptBottom-3)/2, pane.transcriptFrameAt)
 		transcriptBottom -= slashRows
 	}
 	y := 3
@@ -115,7 +115,7 @@ func (c *chat) render() {
 	if len(c.draftReferences) > 0 {
 		c.renderReferenceBadge(width, inputTop-1)
 	}
-	if slash != nil {
+	if slash != nil && !slash.closing {
 		slash.drawQuery(c.screen, width, inputTop)
 	} else if draft.compact {
 		c.renderCompactDraft(width, inputTop)
@@ -125,7 +125,7 @@ func (c *chat) render() {
 	if pane, ok := c.screen.(*paneScreen); ok && !pane.focused {
 		return
 	}
-	if slash != nil {
+	if slash != nil && !slash.closing {
 		c.draw(2, height-1, width-4, slash.hint, chartDim)
 		return
 	}

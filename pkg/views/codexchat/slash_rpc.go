@@ -155,7 +155,7 @@ func (v *workspaceView) applySlashReply(reply slashReply) {
 	w := v.workspace
 	if v.slash != nil && v.slash.pane == reply.pane && v.slash.waiting && v.slash.title == "/"+reply.name {
 		if reply.path != "" || reply.archive {
-			v.slash = nil
+			v.closeSlash()
 		} else {
 			v.slash.show("/"+reply.name, reply.lines...)
 		}
