@@ -55,7 +55,9 @@ func (entry item) isToolCall() bool {
 type chat struct {
 	slashTitle, slashTier                        string
 	slashPinned, slashSkillsQueried              bool
-	slashSkills                                  []string
+	slashSkills                                  []slashSkill
+	slashSkillsPending                           bool
+	slashSkillsError                             string
 	slashModels                                  []slashModelCapability
 	slashRequestID, slashRequestName, slashValue string
 	slashCompleted                               *slashReply
@@ -198,9 +200,7 @@ func (c *chat) response(msg rpcMessage) {
 		}
 	}
 	if method == "skills/list" {
-		if msg.Error == nil {
-			c.readSlashSkills(msg.Result)
-		}
+		c.readSlashSkills(msg)
 		return
 	}
 	if method == codexQuotaMethod {

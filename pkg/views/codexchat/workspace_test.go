@@ -1028,3 +1028,47 @@ func TestOpenSessionTargetsKeepsAgentAndHomeDistinct(t *testing.T) {
 		t.Fatal("resuming a matching session should focus the pane with the correct home")
 	}
 }
+
+func TestNativeAgentTargetUsesCurrentSessionAndOwnHome(t *testing.T) {
+	c := &chat{kind: core.SourceClaude, home: "custom-home", project: "project", sessionID: "saved-id", threadID: "current-id", used: true}
+	target, ok := c.nativeAgentTarget()
+	if !ok || target.kind != core.SourceClaude || target.home != "custom-home" || target.project != "project" || target.sessionID != "current-id" {
+		t.Fatalf("unexpected native launch target: %+v", target)
+	}
+	c.used = false
+	if target, ok := c.nativeAgentTarget(); !ok || target.sessionID != "saved-id" {
+		t.Fatalf("a saved session should retain its ID: %+v", target)
+	}
+	c.sessionID = ""
+	if target, ok := c.nativeAgentTarget(); !ok || target.sessionID != "" {
+		t.Fatalf("an unused window should launch a new session: %+v", target)
+	}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{c}}, fanPane: 0}
+	if row := v.rootMenuRows()[rootOpenNative]; row.disabled {
+		t.Fatal("the focused idle pane should expose the native launcher")
+	}
+	c.working = true
+	if row := v.rootMenuRows()[rootOpenNative]; !row.disabled {
+		t.Fatal("an active turn should disable the native launcher")
+	}
+}
+
+func TestHandOffToNativeClosesOnlyAfterSuccessfulLaunch(t *testing.T) {
+	current := &chat{kind: core.SourceCodex, home: "custom-home", project: "project", threadID: "existing-thread", used: true, draft: []rune("draft")}
+	other := &chat{project: "another-project"}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{current, other}}}
+	v.openMenu(menuRoot, rootOpenNative)
+	v.handOffToNative(0, func(source core.Source, project, id string) error {
+		if current.closed || source.Dir() != "custom-home" || project != "project" || id != "existing-thread" {
+			t.Fatal("the native launcher must receive the current pane's session before it closes")
+		}
+		return errors.New("launch failed")
+	})
+	if current.closed || len(v.workspace.tabs) != 2 || v.menu.notice == "" || string(current.draft) != "draft" {
+		t.Fatal("a failed launch should leave the pane, its draft, and the menu available")
+	}
+	v.handOffToNative(0, func(core.Source, string, string) error { return nil })
+	if !current.closed || len(v.workspace.tabs) != 1 || v.workspace.tabs[0] != other {
+		t.Fatal("successful handoff should close only the target pane")
+	}
+}

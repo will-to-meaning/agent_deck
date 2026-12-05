@@ -19,7 +19,7 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 	empty := open == 0
 	canToggle := v.fanPane >= 0 && v.fanPane < open && (!v.workspace.overview || v.tabMenu != nil)
 	state, mode := "", ""
-	canRestart := false
+	canRestart, canOpenNative := false, false
 	closeLabel := local("Close window", "关闭窗口")
 	tokenChartLabel := local("Show Token chart", "显示 Token 图表")
 	if !empty {
@@ -36,6 +36,7 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		c := v.workspace.tabs[v.fanPane]
 		c.mu.Lock()
 		canRestart = c.canRestart()
+		canOpenNative = canRestart && c.project != ""
 		mode = c.nextMode().label()
 		state = local("Off", "关")
 		if c.autoApprove {
@@ -48,6 +49,7 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		{label: local("Window model", "窗口模型"), disabled: empty},
 		{label: local("Open session", "打开会话")},
 		{label: local("Open new project", "打开新项目")},
+		{label: local("Close current window and open in native Agent", "关闭当前窗口并用原生 Agent 打开"), disabled: !canOpenNative},
 		{label: local("Restart current window", "重启当前窗口"), disabled: !canRestart},
 		{label: closeLabel, disabled: empty},
 		{label: local("Work mode", "工作模式"), detail: mode, disabled: !canToggle},

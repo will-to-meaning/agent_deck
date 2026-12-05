@@ -191,8 +191,7 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 	}
 	if strings.HasPrefix(name, "$") {
 		c.mu.Lock()
-		c.draft = []rune(strings.TrimSpace(name + " " + args))
-		c.cursor = len(c.draft)
+		c.insertDraft([]rune(strings.TrimSpace(name+" "+args) + " ")...)
 		c.mu.Unlock()
 		v.closeSlash()
 		return nil
@@ -427,32 +426,76 @@ func (c *chat) listSlashSkills() {
 	if c.slashSkillsQueried || c.server == nil || !c.ready || c.agentKind() != core.SourceCodex {
 		return
 	}
+	c.slashSkillsError = ""
 	c.slashSkillsQueried = c.request("skills/list", map[string]any{"cwds": []string{c.project}})
+	c.slashSkillsPending = c.slashSkillsQueried
 	if c.slashSkillsQueried && len(c.slashModels) == 0 {
 		c.request("model/list", map[string]any{})
 	}
 }
 
-func (c *chat) readSlashSkills(raw json.RawMessage) {
-	var result struct {
-		Data []struct {
-			Skills []struct {
-				Name    string
-				Enabled bool
-			}
-		}
-	}
-	if json.Unmarshal(raw, &result) != nil {
+type slashSkill struct {
+	Name, Path, Description, ShortDescription string
+	Enabled                                   bool
+}
+
+func (c *chat) readSlashSkills(msg rpcMessage) {
+	c.slashSkillsPending = false
+	if msg.Error != nil {
+		c.slashSkillsError = msg.Error.Message
+		c.slashSkillsQueried = false
 		return
 	}
+	var result struct {
+		Data []struct{ Skills []slashSkill }
+	}
+	if err := json.Unmarshal(msg.Result, &result); err != nil {
+		c.slashSkillsError = err.Error()
+		c.slashSkillsQueried = false
+		return
+	}
+	seen := make(map[string]bool)
 	for _, entry := range result.Data {
 		for _, skill := range entry.Skills {
-			if skill.Enabled && !slices.Contains(c.slashSkills, "$"+skill.Name) {
-				c.slashSkills = append(c.slashSkills, "$"+skill.Name)
+			if !skill.Enabled || skill.Name == "" || skill.Path == "" || seen[skill.Name] {
+				continue
+			}
+			seen[skill.Name] = true
+			if skill.ShortDescription != "" {
+				skill.Description = skill.ShortDescription
+			}
+			if skill.Description == "" {
+				skill.Description = local("Insert skill", "插入技能")
+			}
+			c.slashSkills = append(c.slashSkills, skill)
+		}
+	}
+	slices.SortFunc(c.slashSkills, func(a, b slashSkill) int { return strings.Compare(a.Name, b.Name) })
+}
+
+func (c *chat) appendSkillInputs(input []map[string]string, text string) []map[string]string {
+	if len(c.slashSkills) == 0 || !strings.Contains(text, "$") {
+		return input
+	}
+	seen := make(map[string]bool)
+	for token := range strings.FieldsSeq(text) {
+		name, mention := strings.CutPrefix(token, "$")
+		if !mention {
+			continue
+		}
+		name = strings.TrimRight(name, ".,:;!?)]}，。；：！？、")
+		if seen[name] {
+			continue
+		}
+		for _, skill := range c.slashSkills {
+			if skill.Name == name {
+				input = append(input, map[string]string{"type": "skill", "name": skill.Name, "path": skill.Path})
+				seen[name] = true
+				break
 			}
 		}
 	}
-	slices.Sort(c.slashSkills)
+	return input
 }
 
 func (c *chat) slashQuotaLines() []string {

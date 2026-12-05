@@ -585,7 +585,8 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			return v.handleSlash(event)
 		}
 		if !v.closingAll && v.restoring == nil && v.paste == nil && v.bufferedDraft == nil &&
-			event.Key() == tcell.KeyRune && event.Rune() == '/' && event.Modifiers() == 0 && v.beginSlash() {
+			event.Key() == tcell.KeyRune && (event.Rune() == '/' || event.Rune() == '$') &&
+			event.Modifiers()&(tcell.ModCtrl|tcell.ModAlt|tcell.ModMeta) == 0 && v.beginSlash(event.Rune()) {
 			return nil
 		}
 		v.ctrlLastInput = time.Now()

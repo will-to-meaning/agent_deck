@@ -165,3 +165,34 @@ func TestClosingSlashReleasesInputButKeepsSlidingPanel(t *testing.T) {
 		t.Fatal("the closing snapshot should disappear once the animation completes")
 	}
 }
+
+func TestDollarMenuFiltersAndInsertsAnEnabledSkill(t *testing.T) {
+	c := &chat{ready: true, draft: []rune("请使用 继续完成"), cursor: len([]rune("请使用 "))}
+	c.readSlashSkills(rpcMessage{Result: json.RawMessage("{\"data\":[{\"skills\":[{\"name\":\"review\",\"path\":\"D:/skills/review/SKILL.md\",\"enabled\":true,\"description\":\"Review changes\"},{\"name\":\"research\",\"path\":\"D:/skills/research/SKILL.md\",\"enabled\":false}]}]}")})
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{c}, motionOff: true}}
+	for _, key := range []*tcell.EventKey{
+		tcell.NewEventKey(tcell.KeyRune, '$', tcell.ModShift),
+		tcell.NewEventKey(tcell.KeyRune, 'r', 0),
+		tcell.NewEventKey(tcell.KeyRune, 'e', 0),
+	} {
+		if err := v.HandleEvent(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v.slash == nil || !v.slash.skillsOnly || v.slash.panel().query != "请使用 $re" {
+		t.Fatal("dollar should open the skills-only panel without changing the original draft")
+	}
+	if choices := v.slash.commands(); len(choices) != 1 || choices[0].name != "$review" || choices[0].en != "Review changes" {
+		t.Fatalf("expected the matching enabled skill only: %+v", choices)
+	}
+	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if v.slash != nil || string(c.draft) != "请使用 $review 继续完成" {
+		t.Fatalf("selecting a skill should insert it at the caret and retain the rest of the draft: %q", c.draft)
+	}
+	input, _ := c.codexInput(string(c.draft) + " $review. $missing")["input"].([]map[string]string)
+	if len(input) != 2 || input[1]["type"] != "skill" || input[1]["name"] != "review" || input[1]["path"] != "D:/skills/review/SKILL.md" {
+		t.Fatalf("Codex should receive one structured input for the selected skill: %+v", input)
+	}
+}

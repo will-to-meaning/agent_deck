@@ -57,6 +57,7 @@ const (
 	rootModel
 	rootSessions
 	rootProjects
+	rootOpenNative
 	rootRestart
 	rootClose
 	rootMode
@@ -109,6 +110,41 @@ func (c *chat) busy() bool { return c.working || len(c.prompts) != 0 }
 
 // canRestart is checked with the session lock held.
 func (c *chat) canRestart() bool { return !c.closed && !c.busy() && !c.connecting }
+
+type nativeAgentTarget struct {
+	kind                     core.SourceKind
+	home, project, sessionID string
+}
+
+// nativeAgentTarget reads the launch target with the session lock held.
+func (c *chat) nativeAgentTarget() (nativeAgentTarget, bool) {
+	target := nativeAgentTarget{kind: c.agentKind(), home: c.home, project: c.project, sessionID: c.sessionID}
+	if c.used && c.threadID != "" {
+		target.sessionID = c.threadID
+	}
+	return target, c.project != "" && c.canRestart()
+}
+
+func (v *workspaceView) handOffToNative(index int, launch func(core.Source, string, string) error) {
+	c := v.workspace.tabs[index]
+	c.mu.Lock()
+	target, ok := c.nativeAgentTarget()
+	if !ok {
+		c.mu.Unlock()
+		v.menu.notice = local("The window is not ready to open in a native agent.", "当前窗格暂时无法用原生 Agent 打开。")
+		return
+	}
+	err := launch(core.SourceAt(target.kind, target.home), target.project, target.sessionID)
+	if err == nil {
+		c.closed = true
+	}
+	c.mu.Unlock()
+	if err != nil {
+		v.menu.notice = fmt.Sprintf(i18n.MsgLaunchFailed.Get(), target.kind.Label(), err)
+		return
+	}
+	v.closeSelectedWindow(index)
+}
 
 func (w *workspace) restart(index int) bool {
 	old := w.tabs[index]
@@ -460,6 +496,8 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 					m.notice = local("Finish active turns or forms before restarting Deck.", "请先结束正在运行的任务或处理待填写的表单，再重启 Deck。")
 				case len(w.tabs) > 0 && (i == rootAutoApprove || i == rootRestart && v.fanPane < 0):
 					m.notice = local("Focus a window with F4 or F5.", "请按 F4 或 F5 选中一个窗口。")
+				case len(w.tabs) > 0 && i == rootOpenNative:
+					m.notice = local("Focus an idle window before opening its native agent.", "请先选中空闲窗格，再打开原生 Agent。")
 				case i == rootRestart && len(w.tabs) > 0:
 					m.notice = local("This window cannot be restarted right now.", "当前窗口暂时无法重启。")
 				}
@@ -493,6 +531,8 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 					return ProjectPageRequest{Home: home, Kind: kind, ReturnTo: v}
 				}
 				return SessionPageRequest{Home: home, Kind: kind, ReturnTo: v}
+			case rootOpenNative:
+				v.handOffToNative(v.menuTarget(), core.OpenNativeAgent)
 			case rootRestart:
 				active, overview := w.active, w.overview
 				if w.restart(v.fanPane) {

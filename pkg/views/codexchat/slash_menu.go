@@ -62,22 +62,34 @@ type slashMenu struct {
 	waiting          bool
 	openedAt         time.Time
 	openedFrom       float64
+	skillsOnly       bool
+	queryPrefix      string
 }
 
-func (v *workspaceView) beginSlash() bool {
+func (v *workspaceView) beginSlash(trigger rune) bool {
 	w := v.workspace
 	if v.menu.kind != menuNone || v.tokenDetails || w.overview {
 		return false
 	}
 	var pane *chat
+	skillsOnly := trigger == '$'
+	prefix := ""
 	if len(w.tabs) > 0 {
 		pane = w.tabs[w.active]
 		pane.mu.Lock()
 		defer pane.mu.Unlock()
-		if len(pane.draft) != 0 {
+		if skillsOnly {
+			if pane.agentKind() != core.SourceCodex || len(pane.prompts) > 0 ||
+				pane.cursor > 0 && !unicode.IsSpace(pane.draft[pane.cursor-1]) {
+				return false
+			}
+			prefix = string(pane.draft[:pane.cursor])
+		} else if len(pane.draft) != 0 {
 			return false
 		}
 		pane.listSlashSkills()
+	} else if skillsOnly {
+		return false
 	}
 	now := time.Now()
 	from := 0.0
@@ -86,7 +98,7 @@ func (v *workspaceView) beginSlash() bool {
 	}
 	v.slashClosing = nil
 	v.slashShown = nil
-	v.slash = &slashMenu{pane: pane, openedAt: now, openedFrom: from}
+	v.slash = &slashMenu{pane: pane, openedAt: now, openedFrom: from, skillsOnly: skillsOnly, queryPrefix: prefix}
 	return true
 }
 
@@ -116,21 +128,25 @@ func splitSlashQuery(query string) (string, string, bool) {
 func (m *slashMenu) commands() []slashCommand {
 	prefix, _, arguments := splitSlashQuery(string(m.query))
 	var choices []slashCommand
-	for _, c := range slashCommands {
-		if strings.HasPrefix(c.name, prefix) && (!arguments || c.name == prefix) {
-			choices = append(choices, c)
+	if !m.skillsOnly {
+		for _, c := range slashCommands {
+			if strings.HasPrefix(c.name, prefix) && (!arguments || c.name == prefix) {
+				choices = append(choices, c)
+			}
 		}
 	}
 	if m.pane != nil {
 		m.pane.mu.Lock()
 		skills, home := slices.Clone(m.pane.slashSkills), m.pane.home
 		m.pane.mu.Unlock()
+		skillPrefix := strings.TrimPrefix(prefix, "$")
 		for _, skill := range skills {
-			if strings.HasPrefix(strings.ToLower(skill), prefix) {
-				choices = append(choices, slashCommand{name: skill, en: "Insert skill", zh: "插入技能"})
+			name := strings.ToLower(skill.Name)
+			if strings.HasPrefix(name, skillPrefix) && (!arguments || name == skillPrefix) {
+				choices = append(choices, slashCommand{name: "$" + skill.Name, en: skill.Description, zh: skill.Description})
 			}
 		}
-		if strings.HasPrefix("prompts:", prefix) || strings.HasPrefix(prefix, "prompts:") {
+		if !m.skillsOnly && (strings.HasPrefix("prompts:", prefix) || strings.HasPrefix(prefix, "prompts:")) {
 			for _, file := range promptFiles(home) {
 				name := "prompts:" + strings.TrimSuffix(file.Name(), ".md")
 				if strings.HasPrefix(strings.ToLower(name), prefix) && (!arguments || strings.EqualFold(name, prefix)) {
@@ -181,8 +197,7 @@ func (v *workspaceView) handleSlash(event *tcell.EventKey) error {
 	case tcell.KeyCtrlJ:
 		if m.pane != nil {
 			m.pane.mu.Lock()
-			m.pane.draft = []rune("/" + string(m.query))
-			m.pane.cursor = len(m.pane.draft)
+			m.pane.insertDraft([]rune(m.triggerText())...)
 			m.pane.mu.Unlock()
 			v.closeSlash()
 		}
@@ -210,7 +225,12 @@ func (v *workspaceView) handleSlash(event *tcell.EventKey) error {
 		case tcell.KeyDown:
 			m.selected = (m.selected + 1) % len(choices)
 		case tcell.KeyTab:
-			m.query = []rune(choices[m.selected].name + " ")
+			name := choices[m.selected].name
+			if m.skillsOnly {
+				m.query = []rune(strings.TrimPrefix(name, "$"))
+			} else {
+				m.query = []rune(name + " ")
+			}
 			m.selected, m.offset = 0, 0
 		case tcell.KeyEnter:
 			_, args, _ := splitSlashQuery(string(m.query))
@@ -224,6 +244,13 @@ func (v *workspaceView) handleSlash(event *tcell.EventKey) error {
 		}
 	}
 	return nil
+}
+
+func (m *slashMenu) triggerText() string {
+	if m.skillsOnly {
+		return "$" + string(m.query)
+	}
+	return "/" + string(m.query)
 }
 
 func (m *slashMenu) show(title string, lines ...string) {
@@ -286,7 +313,7 @@ type slashPanel struct {
 
 func (m *slashMenu) panel() *slashPanel {
 	p := &slashPanel{
-		pane: m.pane, menu: m, query: "/" + string(m.query), openedAt: m.openedAt, from: m.openedFrom,
+		pane: m.pane, menu: m, query: m.queryPrefix + m.triggerText(), openedAt: m.openedAt, from: m.openedFrom,
 		hint: local("↑↓ Select · Tab Complete · Enter Run · Esc Close", "↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭"),
 	}
 	if m.title != "" {
@@ -295,9 +322,25 @@ func (m *slashMenu) panel() *slashPanel {
 		p.hint = local("↑↓ Scroll · Esc Close", "↑↓ 翻阅 · Esc 关闭")
 		return p
 	}
+	if m.skillsOnly {
+		p.hint = local("↑↓ Select skill · Tab Complete · Enter Insert · Esc Close", "↑↓ 选择技能 · Tab 补全 · Enter 插入 · Esc 关闭")
+	}
 	p.choices, p.selected = m.commands(), m.selected
 	if len(p.choices) == 0 {
 		p.lines = []string{local("No matching commands", "没有匹配的命令")}
+		if m.skillsOnly {
+			p.lines = []string{local("No matching enabled skills", "没有匹配的已启用技能")}
+			m.pane.mu.Lock()
+			switch {
+			case m.pane.slashSkillsPending:
+				p.lines = []string{local("Loading skills…", "正在加载技能…")}
+			case !m.pane.ready:
+				p.lines = []string{local("Codex is connecting…", "Codex 正在连接…")}
+			case m.pane.slashSkillsError != "":
+				p.lines = []string{m.pane.slashSkillsError}
+			}
+			m.pane.mu.Unlock()
+		}
 	}
 	for i := range p.choices {
 		if why := p.choices[i].unavailable(m.pane); why != "" {

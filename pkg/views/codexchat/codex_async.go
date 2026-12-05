@@ -62,6 +62,7 @@ func (c *chat) queueCodexAsyncQuestions(entry item) {
 
 func (c *chat) codexInput(text string, references ...messageReference) map[string]any {
 	input := []map[string]string{{"type": "text", "text": text}}
+	input = c.appendSkillInputs(input, text)
 	if context := referenceContext(references); context != "" {
 		input = append(input, map[string]string{"type": "text", "text": context})
 	}
