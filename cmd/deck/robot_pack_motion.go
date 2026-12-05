@@ -46,7 +46,11 @@ func drawPackMotion(screen robot.CellWriter, clip, area, at image.Rectangle, d r
 			sample := func(j int) float64 { return a[j] + (b[j]-a[j])*u }
 			origin := at.Min.Add(image.Pt(int(math.Round(sample(1)*float64(at.Dx()))), int(math.Round(sample(2)*float64(at.Dy())))))
 			extent := max(0., min(3., sample(3)))
-			style := tcell.StyleDefault.Foreground(tcell.GetColor(layer.Color))
+			color := layer.Color
+			if swatch, ok := d.Palette[color]; ok {
+				color = swatch
+			}
+			style := tcell.StyleDefault.Foreground(tcell.GetColor(color))
 			dot := func(x, y int, r rune) {
 				if image.Pt(x, y).In(clip) {
 					screen.SetContent(x, y, r, nil, style)
