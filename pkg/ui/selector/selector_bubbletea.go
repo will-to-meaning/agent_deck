@@ -2,6 +2,7 @@ package selector
 
 import (
 	"fmt"
+	"image"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,6 +22,7 @@ type BubbleTeaSelector struct {
 	spinner          *animation.Spinner
 	trans            *transition // page transition in progress, nil when idle
 	running, waiting int
+	compact          bool
 }
 
 // NewBubbleTeaSelector creates a new Bubble Tea selector
@@ -55,6 +57,8 @@ func (s *BubbleTeaSelector) SetSize(width, height int) {
 	s.width = width
 	s.height = height
 }
+
+func (s *BubbleTeaSelector) SetCompact(compact bool) { s.compact = compact }
 
 // HandleKey handles keyboard input
 // Returns: -1 (continue), -2 (quit), -3 (refresh), >=0 (view index selected)
@@ -125,6 +129,10 @@ func (s *BubbleTeaSelector) View() string {
 // small, in which case lines hold the notice instead.
 func (s *BubbleTeaSelector) compose() (lines []string, selRow int, ok bool) {
 	header, body, footer := s.headerLines(), s.bodyLines(), s.footerLines()
+	fullFooterHeight := len(footer)
+	if s.compact {
+		footer = footer[len(footer)-1:]
+	}
 	needW := 0
 	for _, part := range [][]menuLine{header, body, footer} {
 		for _, l := range part {
@@ -137,10 +145,13 @@ func (s *BubbleTeaSelector) compose() (lines []string, selRow int, ok bool) {
 		return strings.Split(s.tooSmallView(needW, needH), "\n"), 0, false
 	}
 
-	// header sticks to the top, footer to the bottom, the menu sits in the
-	// middle of the space between them
+	// Center the menu using the full footer so opening a panel keeps it anchored.
+	// Leave room below for the stage, a blank row, and the compact footer.
+	const stageRows = 8
 	free := s.height - len(header) - len(body) - len(footer)
-	above := free / 2
+	centered := (s.height - len(header) - len(body) - fullFooterHeight) / 2
+	stageLimit := s.height - len(header) - len(body) - stageRows - 2
+	above := max(1, min(centered, stageLimit))
 	var texts []string
 	for _, l := range header {
 		texts = append(texts, l.text)
@@ -217,6 +228,25 @@ func (s *BubbleTeaSelector) entryWidth() int {
 // entryStartX is the common left edge of the menu entries.
 func (s *BubbleTeaSelector) entryStartX() int {
 	return max((s.width-s.entryWidth())/2, 2)
+}
+
+// MenuBounds returns the rectangle occupied by the actual menu entries.
+func (s *BubbleTeaSelector) MenuBounds() image.Rectangle {
+	_, row, ok := s.compose()
+	if !ok {
+		return image.Rectangle{}
+	}
+	x, y := s.entryStartX(), row-s.selectedIdx
+	return image.Rect(x, y, x+s.entryWidth(), y+len(s.viewList))
+}
+
+func (s *BubbleTeaSelector) SelectedEntry() image.Rectangle {
+	bounds := s.MenuBounds()
+	if bounds.Empty() || s.selectedIdx < 0 || s.selectedIdx >= len(s.viewList) {
+		return image.Rectangle{}
+	}
+	y := bounds.Min.Y + s.selectedIdx
+	return image.Rect(bounds.Min.X, y, bounds.Min.X+2+calculateDisplayWidth(entryName(s.viewList[s.selectedIdx])), y+1)
 }
 
 // bodyLines are the menu entries, aligned on a common left edge.

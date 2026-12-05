@@ -21,6 +21,7 @@ type Config struct {
 
 // DisplayConfig contains display-related settings
 type DisplayConfig struct {
+	Robot                json.RawMessage   `json:"robot,omitempty"`
 	SlashHideUnavailable bool              `json:"slashHideUnavailable,omitempty"`
 	Fullscreen           *bool             `json:"fullscreen,omitempty"`
 	TerminalMonitor      string            `json:"terminalMonitor,omitempty"`
@@ -220,6 +221,18 @@ func (c *Config) SetWorkspaceChat(values map[string]string) error {
 	return nil
 }
 
+func (c *Config) SetRobot(data json.RawMessage) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous := c.Display.Robot
+	c.Display.Robot = append(json.RawMessage(nil), data...)
+	if err := c.saveLocked(); err != nil {
+		c.Display.Robot = previous
+		return err
+	}
+	return nil
+}
+
 // SetLanguage sets the language and saves the configuration
 func (c *Config) SetLanguage(lang string) error {
 	c.mu.Lock()
@@ -248,6 +261,7 @@ func (c *Config) GetDisplay() DisplayConfig {
 	defer c.mu.RUnlock()
 	display := c.Display
 	display.WorkspaceChat = maps.Clone(display.WorkspaceChat)
+	display.Robot = append(json.RawMessage(nil), display.Robot...)
 	return display
 }
 

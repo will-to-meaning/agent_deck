@@ -1,0 +1,36 @@
+{
+  "order": 2,
+  "id": "captain-america",
+  "en": "Captain America · Steve Rogers",
+  "zh": "美国队长 · 史蒂夫·罗杰斯",
+  "palette": {
+    "R": "#3c6ec2",
+    "A": "#f2f1e6",
+    "E": "#10182a",
+    "M": "#e2676f"
+  },
+  "open": [
+    ".....MMMM.....",
+    "..RRMARRAMRR..",
+    "..RRRMAAMRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    ".....MMMM.....",
+    "..RRMARRAMRR..",
+    "..RRRMAAMRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

@@ -87,6 +87,11 @@ func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 	if delay <= 0 || clockDelay < delay {
 		delay = clockDelay
 	}
+	if v.tabMenu == nil && v.selection.menu().bounds.width == 0 {
+		v.menuBlink.Advance(now, false)
+	} else if next := v.menuBlink.Next(); next.After(now) {
+		delay = min(delay, next.Sub(now))
+	}
 	v.frameTimer = time.AfterFunc(delay, v.workspace.wake)
 }
 

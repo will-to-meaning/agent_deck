@@ -18,6 +18,7 @@ import (
 
 const newSessionID = "new-session"
 const agentManagementID = "agents"
+const robotStageID = "robot-stage"
 
 func homeEntries() []views.Metadata {
 	workspace := views.Metadata{
@@ -38,6 +39,8 @@ func homeEntries() []views.Metadata {
 			DescEn: "Browse project directories and their sessions", DescZh: "浏览项目目录和项目会话"},
 		{ID: agentManagementID, NameEn: "Agent Management", NameZh: "Agent 管理",
 			DescEn: "Memory, guide, configuration and overview for each agent", DescZh: "查看每个 Agent 的记忆、指南、配置和总览"},
+		{ID: robotStageID, NameEn: "Robot Stage", NameZh: "机器人展台",
+			DescEn: "Choose or draw a terminal robot", DescZh: "选择或绘制终端机器人"},
 		{ID: "settings", NameEn: "Settings", NameZh: "设置",
 			DescEn: "Adjust AgentDeck preferences", DescZh: "调整 AgentDeck 的应用偏好"},
 	}

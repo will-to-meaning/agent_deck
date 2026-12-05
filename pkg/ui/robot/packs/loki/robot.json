@@ -1,0 +1,36 @@
+{
+  "order": 23,
+  "id": "loki",
+  "en": "Loki · Loki Laufeyson",
+  "zh": "洛基 · 阿斯加德",
+  "palette": {
+    "R": "#50806b",
+    "A": "#d8ae62",
+    "E": "#1c3440",
+    "M": "#a5bf78"
+  },
+  "open": [
+    ".A..........A.",
+    ".AARRRRRRRRAA.",
+    ".AAAMMMMMMAAA.",
+    "..ARRRRRRRRA..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    ".A..........A.",
+    ".AARRRRRRRRAA.",
+    ".AAAMMMMMMAAA.",
+    "..ARRRRRRRRA..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

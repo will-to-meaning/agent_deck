@@ -1,0 +1,36 @@
+{
+  "order": 22,
+  "id": "captain-marvel",
+  "en": "Captain Marvel · Carol Danvers",
+  "zh": "惊奇队长 · 卡萝尔·丹弗斯",
+  "palette": {
+    "R": "#456bb1",
+    "A": "#c75a67",
+    "E": "#fff2b8",
+    "M": "#ffd475"
+  },
+  "open": [
+    "....M....M....",
+    "..AAAMAAMAAA..",
+    "..RRRRMMRRRR..",
+    "A.RRRRRRRRRR.A",
+    "ARRRERRRRERRRA",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "....M....M....",
+    "..AAAMAAMAAA..",
+    "..RRRRMMRRRR..",
+    "A.RRRRRRRRRR.A",
+    "ARRRBRRRRBRRRA",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

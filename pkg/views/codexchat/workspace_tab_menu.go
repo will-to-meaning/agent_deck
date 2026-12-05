@@ -182,8 +182,10 @@ func (v *workspaceView) drawTabMenu(width, height int, now time.Time) {
 		return
 	}
 	state := v.tabMenu
+	bounds := b
 	if v.menu.kind != menuRoot {
 		root := v.tabMenuRoot(width, height)
+		bounds = unionRobotMenuBounds(bounds, root.bounds)
 		defer v.paintTabMenu(root, v.fanTrail[0].menu.list.Selected)
 	} else {
 		if state.screen != (transcriptPoint{width, height}) ||
@@ -193,6 +195,7 @@ func (v *workspaceView) drawTabMenu(width, height int, now time.Time) {
 		state.shown = menu
 		state.screen = transcriptPoint{width, height}
 	}
+	v.drawMenuRobot(bounds, now)
 	if state.animated != v.menu.kind {
 		state.animated = v.menu.kind
 		state.flight = transcriptFlight{}

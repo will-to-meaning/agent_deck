@@ -1,0 +1,36 @@
+{
+  "order": 5,
+  "id": "black-panther",
+  "en": "Black Panther · T'Challa",
+  "zh": "黑豹 · 特查拉",
+  "palette": {
+    "R": "#404357",
+    "A": "#82899a",
+    "E": "#f0e6ff",
+    "M": "#ca9bff"
+  },
+  "open": [
+    "..R........R..",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".MRRERRRRERRM.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..R........R..",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".MRRRRRRRRRRM.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

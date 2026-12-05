@@ -1,0 +1,36 @@
+{
+  "order": 29,
+  "id": "ant-man",
+  "en": "Ant-Man · Scott Lang",
+  "zh": "蚁人 · 斯科特·朗",
+  "palette": {
+    "R": "#77839d",
+    "A": "#d75c6b",
+    "E": "#26283d",
+    "M": "#c8e4ec"
+  },
+  "open": [
+    "....A....A....",
+    "..RRMRRRRMRR..",
+    "..MMMMMMMMMM..",
+    "..RRRRRRRRRR..",
+    ".ARRERRRRERRA.",
+    ".ARRERRRRERRA.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "....A....A....",
+    "..RRMRRRRMRR..",
+    "..MMMMMMMMMM..",
+    "..RRRRRRRRRR..",
+    ".ARRBRRRRBRRA.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

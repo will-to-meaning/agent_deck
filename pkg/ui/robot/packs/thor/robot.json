@@ -1,0 +1,36 @@
+{
+  "order": 3,
+  "id": "thor",
+  "en": "Thor · Thor Odinson",
+  "zh": "雷神 · 托尔",
+  "palette": {
+    "R": "#746eaa",
+    "A": "#e7e9f1",
+    "E": "#e8fcff",
+    "M": "#e96868"
+  },
+  "open": [
+    ".AA........AA.",
+    ".ARRRRRRRRRRA.",
+    ".AARRRRRRRRAA.",
+    "..ARRRRRRRRA..",
+    ".RRRERRRRERRR.",
+    ".MRRERRRRERRM.",
+    ".MMRRRRRRRRMM.",
+    ".MMRRRRRRRRMM.",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    ".AA........AA.",
+    ".ARRRRRRRRRRA.",
+    ".AARRRRRRRRAA.",
+    "..ARRRRRRRRA..",
+    ".RRRBRRRRBRRR.",
+    ".MRRRRRRRRRRM.",
+    ".MMRRRRRRRRMM.",
+    ".MMRRRRRRRRMM.",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

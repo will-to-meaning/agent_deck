@@ -1,0 +1,35 @@
+{
+  "order": 26,
+  "id": "invisible-woman",
+  "en": "Invisible Woman · Sue Storm",
+  "zh": "隐形女 · 苏·斯托姆",
+  "palette": {
+    "R": "#789FC2",
+    "A": "#B5F2E3",
+    "E": "#142E48"
+  },
+  "open": [
+    ".AAA......AAA.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    ".ARRRRRRRRRRA.",
+    ".ARRRRRRRRRRA.",
+    ".AAAR....RAAA.",
+    ".............."
+  ],
+  "closed": [
+    ".AAA......AAA.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    ".ARRRRRRRRRRA.",
+    ".ARRRRRRRRRRA.",
+    ".AAAR....RAAA.",
+    ".............."
+  ]
+}

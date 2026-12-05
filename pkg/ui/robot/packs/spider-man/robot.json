@@ -1,0 +1,36 @@
+{
+  "order": 7,
+  "id": "spider-man",
+  "en": "Spider-Man · Peter Parker",
+  "zh": "蜘蛛侠 · 彼得·帕克",
+  "palette": {
+    "R": "#c84c5a",
+    "A": "#5287df",
+    "E": "#fcffff",
+    "M": "#e6eefb"
+  },
+  "open": [
+    ".....M..M.....",
+    "..RRRRMMRRRR..",
+    "..RRRMRRMRRR..",
+    ".ARRRRRRRRRRA.",
+    ".ARRERRRRERRA.",
+    ".ARRERRRRERRA.",
+    ".AARRRRRRRRAA.",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    ".....M..M.....",
+    "..RRRRMMRRRR..",
+    "..RRRMRRMRRR..",
+    ".ARRRRRRRRRRA.",
+    ".ARRBRRRRBRRA.",
+    ".ARRRRRRRRRRA.",
+    ".AARRRRRRRRAA.",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

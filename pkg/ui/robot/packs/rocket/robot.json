@@ -1,0 +1,36 @@
+{
+  "order": 20,
+  "id": "rocket",
+  "en": "Rocket Raccoon · Rocket",
+  "zh": "火箭浣熊 · 银河护卫队",
+  "palette": {
+    "R": "#947574",
+    "A": "#d7c9c7",
+    "E": "#27212d",
+    "M": "#51758a"
+  },
+  "open": [
+    "..AA......AA..",
+    "..ARRRRRRRRA..",
+    "..AAAAAAAAAA..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..MMRRRRRRMM..",
+    "..MMR....RMM..",
+    ".............."
+  ],
+  "closed": [
+    "..AA......AA..",
+    "..ARRRRRRRRA..",
+    "..AAAAAAAAAA..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..MMRRRRRRMM..",
+    "..MMR....RMM..",
+    ".............."
+  ]
+}

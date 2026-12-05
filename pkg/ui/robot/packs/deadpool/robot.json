@@ -1,0 +1,36 @@
+{
+  "order": 17,
+  "id": "deadpool",
+  "en": "Deadpool · Wade Wilson",
+  "zh": "死侍 · 韦德·威尔逊",
+  "palette": {
+    "R": "#c54c60",
+    "A": "#513448",
+    "E": "#fff5f2",
+    "M": "#d2c8dd"
+  },
+  "open": [
+    ".M..........M.",
+    ".AMRRRRRRRRMA.",
+    ".AAAARRRRAAAA.",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    ".M..........M.",
+    ".AMRRRRRRRRMA.",
+    ".AAAARRRRAAAA.",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

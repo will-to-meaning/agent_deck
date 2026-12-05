@@ -1,0 +1,36 @@
+{
+  "order": 13,
+  "id": "wolverine",
+  "en": "Wolverine · Logan",
+  "zh": "金刚狼 · 洛根",
+  "palette": {
+    "R": "#e5aa49",
+    "A": "#405f94",
+    "E": "#26334b",
+    "M": "#e0edf6"
+  },
+  "open": [
+    "..............",
+    "..RRRRRRRRRR..",
+    "..RRAAAAAARR..",
+    "MMRRRRRRRRRRMM",
+    "AARRERRRRERRAA",
+    "MMRRERRRRERRMM",
+    "AARRRRRRRRRRAA",
+    "MMRRRRRRRRRRMM",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "..RRRRRRRRRR..",
+    "..RRAAAAAARR..",
+    "MMRRRRRRRRRRMM",
+    "AARRBRRRRBRRAA",
+    "MMRRRRRRRRRRMM",
+    "AARRRRRRRRRRAA",
+    "MMRRRRRRRRRRMM",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

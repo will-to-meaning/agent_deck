@@ -1,0 +1,36 @@
+{
+  "order": 21,
+  "id": "groot",
+  "en": "Groot · Guardians",
+  "zh": "格鲁特 · 银河护卫队",
+  "palette": {
+    "R": "#ab7c54",
+    "A": "#714d49",
+    "E": "#2e2630",
+    "M": "#a7c77b"
+  },
+  "open": [
+    "...MM....MM...",
+    "..MAMMRRMMAM..",
+    "..RAARRRRAAR..",
+    "..ARRRRRRRRA..",
+    ".RARERRRRERAR.",
+    ".RARERRRRERAR.",
+    "..ARRRRRRRRA..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "...MM....MM...",
+    "..MAMMRRMMAM..",
+    "..RAARRRRAAR..",
+    "..ARRRRRRRRA..",
+    ".RARBRRRRBRAR.",
+    ".RARRRRRRRRAR.",
+    "..ARRRRRRRRA..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

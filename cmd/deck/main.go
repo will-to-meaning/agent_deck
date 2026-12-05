@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"image"
 	"log"
 	"math/rand"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/i18n"
+	"github.com/kira-peter/agent_deck/pkg/ui/robot"
 	"github.com/kira-peter/agent_deck/pkg/ui/selector"
 	"github.com/kira-peter/agent_deck/pkg/ui/transition"
 	"github.com/kira-peter/agent_deck/pkg/views"
@@ -25,12 +27,27 @@ type tickMsg time.Time
 
 // model represents the application state
 type model struct {
-	selector       *selector.BubbleTeaSelector
-	selectedViewID string // 保存用户选择的视图 ID
-	ready          bool
-	width          int
-	height         int
-	exitPopup      *exitPopup
+	selector                  *selector.BubbleTeaSelector
+	selectedViewID            string // 保存用户选择的视图 ID
+	ready                     bool
+	width                     int
+	height                    int
+	exitPopup                 *exitPopup
+	robot                     robot.Design
+	robotBlink                robot.Blink
+	robotClosed               bool
+	homeContext               image.Rectangle
+	inlineMenus               []*homeMenu
+	inlineRobot               *robotStage
+	rootWire, childWire       homeWire
+	robotMorph                homeMorph
+	stageOpened, stageClosing time.Time
+	homeAnimating             bool
+	startupSpider             bool
+	spiderFlight              homeSpiderFlight
+	nextView                  views.View
+	returnHomeID              string
+	returnInline              homeReturn
 }
 
 // lastViewID remembers the view opened last, so the selector highlights it
@@ -48,6 +65,7 @@ func initialModel() model {
 	return model{
 		selector: sel,
 		ready:    false,
+		robot:    robot.Load().Active(),
 	}
 }
 
@@ -73,6 +91,15 @@ func frameCmd() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		if m.spiderFlight.departing {
+			return m, nil
+		}
+		if !m.homeContext.Empty() {
+			m.homeContext = image.Rectangle{}
+			if msg.String() == "esc" {
+				return m, nil
+			}
+		}
 		if m.exitPopup != nil {
 			_, running := codexchat.ExitStatus()
 			switch m.exitPopup.handle(msg.String(), running) {
@@ -83,7 +110,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.selectedViewID = codexchat.ViewID
 				return m, tea.Quit
 			case exitConfirm:
-				return m, tea.Quit
+				return m.beginExit(time.Now())
 			}
 			return m, nil
 		}
@@ -94,6 +121,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil // ignore keys while the transition plays
 		}
+		if msg.String() == "f1" {
+			return m.openHomeView(agentManagementID)
+		}
+		if m.inlineRobot != nil || len(m.inlineMenus) > 0 {
+			return m.updateInline(msg.String())
+		}
 		switch msg.String() {
 		case "tab":
 			if codexchat.FocusWaiting() {
@@ -101,27 +134,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.selectedViewID = codexchat.ViewID
 				msg = tea.KeyMsg{Type: tea.KeyEnter}
 			}
-		case "f1":
-			m.selector.SelectByID(agentManagementID)
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
 		}
 		result := m.selector.HandleKey(msg)
 
 		if result == -2 {
 			return m.requestExit()
 		} else if result >= 0 {
-			m.selectedViewID = m.selector.GetSelectedViewID()
-			if m.selector.StartTransition(false) {
-				return m, frameCmd()
-			}
-			return m, tea.Quit
+			return m.openHomeView(m.selector.GetSelectedViewID())
 		}
-		return m, nil
+		return m.animateHome(time.Now())
+
+	case tea.MouseMsg:
+		if m.spiderFlight.departing {
+			return m, nil
+		}
+		return m.handleHomeMouse(msg)
 
 	case tea.WindowSizeMsg:
+		m.homeContext = image.Rectangle{}
 		m.width = msg.Width
 		m.height = msg.Height
 		m.selector.SetSize(msg.Width, msg.Height)
+		m.selector.SetCompact(m.inlineRobot != nil || len(m.inlineMenus) > 0 && m.width < 62)
 		if !m.ready {
 			m.ready = true
 			// the view already closed the split onto the line; shrink it back
@@ -131,7 +165,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			returning = false
 		}
-		return m, nil
+		now := time.Now()
+		if m.startupSpider && !homeRobotBounds(m.selector.MenuBounds()).Empty() {
+			m.startupSpider = false
+			if codexchat.MotionEnabled() {
+				m.spiderFlight = homeSpiderFlight{duration: time.Duration(m.robot.Entrance.Duration) * time.Millisecond, started: now, from: spiderFlightEnd}
+			}
+		}
+		return m.animateHome(now)
+
+	case homeFrameMsg:
+		m.homeAnimating = false
+		return m.animateHome(time.Time(msg))
 
 	case frameMsg:
 		if !m.selector.TransitionDone() {
@@ -148,12 +193,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tickMsg:
+		m.robotClosed = m.robotBlink.Advance(time.Time(msg), codexchat.MotionEnabled())
 		m.selector.SetActivity(codexchat.Activity())
 		interval := 80 * time.Millisecond
 		if m.exitPopup != nil {
 			interval = m.exitPopup.refreshInterval(interval)
 		}
-		return m, tickCmd(interval)
+		updated, frame := m.animateHome(time.Time(msg))
+		return updated, tea.Batch(tickCmd(interval), frame)
 	}
 
 	return m, nil
@@ -162,7 +209,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) View() string {
 	background := m.selector.View()
 	if m.exitPopup == nil {
-		return background
+		return m.drawHomeRobot(background, time.Now())
 	}
 	open, running := codexchat.ExitStatus()
 	return m.exitPopup.overlay(background, m.width, m.height, open, running)
@@ -170,8 +217,9 @@ func (m model) View() string {
 
 func (m model) requestExit() (tea.Model, tea.Cmd) {
 	m.selectedViewID = ""
+	m.returnInline = homeReturn{}
 	if open, _ := codexchat.ExitStatus(); open == 0 {
-		return m, tea.Quit
+		return m.beginExit(time.Now())
 	}
 	m.exitPopup = newExitPopup()
 	return m, nil
@@ -251,15 +299,23 @@ func runDeck() (restart bool) {
 	defer saveFullscreen()
 
 	// Main loop: selector -> view -> back to selector
+	var back homeReturn
+	startup := selectedViewID == ""
 	for {
+		var next views.View
+		lastHomeID := selectedViewID
 		if selectedViewID == "" {
-			selectedViewID = runSelector()
+			selectedViewID, next, lastHomeID, back = runSelector(back, startup)
+			startup = false
 		}
 		if selectedViewID == "" {
 			return false
 		}
-		lastViewID = selectedViewID
-		switch runView(selectedViewID) {
+		lastViewID = lastHomeID
+		if lastViewID == "" {
+			lastViewID = selectedViewID
+		}
+		switch runView(selectedViewID, next) {
 		case returnToSelector:
 			selectedViewID = ""
 		case restartApplication:
@@ -270,11 +326,18 @@ func runDeck() (restart bool) {
 	}
 }
 
-// runSelector runs the Bubble Tea selector and returns the selected view ID
-func runSelector() string {
+// runSelector returns the chosen view, including children opened from inline menus.
+func runSelector(back homeReturn, startup bool) (string, views.View, string, homeReturn) {
+	start := initialModel()
+	start.startupSpider = startup && start.robot.Entrance.Available()
+	start.inlineMenus = back.menus
+	if back.robot {
+		start.inlineRobot = newInlineRobot()
+	}
 	p := tea.NewProgram(
-		initialModel(),
+		start,
 		tea.WithAltScreen(),
+		tea.WithMouseCellMotion(),
 	)
 
 	finalModel, err := p.Run()
@@ -283,7 +346,7 @@ func runSelector() string {
 	}
 
 	m := finalModel.(model)
-	return m.selectedViewID
+	return m.selectedViewID, m.nextView, m.returnHomeID, m.returnInline
 }
 
 type viewResult uint8
@@ -294,7 +357,7 @@ const (
 	restartApplication
 )
 
-func runView(viewID string) viewResult {
+func runView(viewID string, provided views.View) viewResult {
 	// Initialize tcell screen
 	raw, err := tcell.NewScreen()
 	if err != nil {
@@ -327,15 +390,19 @@ func runView(viewID string) viewResult {
 	}
 
 	// Load the view
-	var view views.View
-	switch viewID {
-	case codexchat.RestoreViewID:
-		view = codexchat.NewRestoredWorkspace()
-		viewID, lastViewID = codexchat.ViewID, codexchat.ViewID
-	case newSessionID, agentManagementID:
-		view = agentChooser(viewID)
-	default:
-		view, err = views.GetRegistry().Get(viewID)
+	view := provided
+	if view == nil {
+		switch viewID {
+		case codexchat.RestoreViewID:
+			view = codexchat.NewRestoredWorkspace()
+			viewID, lastViewID = codexchat.ViewID, codexchat.ViewID
+		case newSessionID, agentManagementID:
+			view = agentChooser(viewID)
+		case robotStageID:
+			view = &robotStage{}
+		default:
+			view, err = views.GetRegistry().Get(viewID)
+		}
 	}
 	if err != nil {
 		raw.Fini()
@@ -421,6 +488,7 @@ func runView(viewID string) viewResult {
 				switch confirmExitOnScreen(screen, view) {
 				case exitConfirm:
 					view.Cleanup()
+					playHomeSpiderDeparture(raw)
 					return exitApplication
 				case exitWorkspace:
 					parents = nil

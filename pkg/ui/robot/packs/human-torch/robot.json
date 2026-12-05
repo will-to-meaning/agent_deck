@@ -1,0 +1,36 @@
+{
+  "order": 27,
+  "id": "human-torch",
+  "en": "Human Torch · Johnny Storm",
+  "zh": "霹雳火 · 强尼·斯托姆",
+  "palette": {
+    "R": "#e17b57",
+    "A": "#ffdb8c",
+    "E": "#632b38",
+    "M": "#ae4450"
+  },
+  "open": [
+    "...AA.AA.AA...",
+    "..AAAAAAAAAA..",
+    "..AAAAAAAAAA..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..MMRRRRRRMM..",
+    "..R.R....R.R..",
+    "...AA....AA..."
+  ],
+  "closed": [
+    "...AA.AA.AA...",
+    "..AAAAAAAAAA..",
+    "..AAAAAAAAAA..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..MMRRRRRRMM..",
+    "..R.R....R.R..",
+    "...AA....AA..."
+  ]
+}

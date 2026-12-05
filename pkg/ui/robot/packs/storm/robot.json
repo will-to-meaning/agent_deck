@@ -1,0 +1,35 @@
+{
+  "order": 15,
+  "id": "storm",
+  "en": "Storm · Ororo Munroe",
+  "zh": "暴风女 · 奥萝洛·门罗",
+  "palette": {
+    "R": "#748eaf",
+    "A": "#e5f1ff",
+    "E": "#1d2e43"
+  },
+  "open": [
+    "....AAAAAA....",
+    "..RAAAAAAAAR..",
+    "..AAAAAAAAAA..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".ARRERRRRERRA.",
+    ".AARRRRRRRRAA.",
+    ".AAARRRRRRAAA.",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "....AAAAAA....",
+    "..RAAAAAAAAR..",
+    "..AAAAAAAAAA..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".ARRRRRRRRRRA.",
+    ".AARRRRRRRRAA.",
+    ".AAARRRRRRAAA.",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

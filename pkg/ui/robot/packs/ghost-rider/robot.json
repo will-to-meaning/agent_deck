@@ -1,0 +1,36 @@
+{
+  "order": 12,
+  "id": "ghost-rider",
+  "en": "Ghost Rider · Johnny Blaze",
+  "zh": "恶灵骑士 · 强尼·布雷泽",
+  "palette": {
+    "R": "#4c4359",
+    "A": "#f16e4f",
+    "E": "#362030",
+    "M": "#ffc36d"
+  },
+  "open": [
+    "...AAMAAMAA...",
+    "..AAMMAAMMAA..",
+    "..AMMMAAMMMA..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..RAAAAAAAAR..",
+    "....MM..MM...."
+  ],
+  "closed": [
+    "...AAMAAMAA...",
+    "..AAMMAAMMAA..",
+    "..AMMMAAMMMA..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..RAAAAAAAAR..",
+    "....MM..MM...."
+  ]
+}

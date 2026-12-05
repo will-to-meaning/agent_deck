@@ -56,6 +56,20 @@ type terminalKeyInput struct {
 	}
 }
 
+func stageArrowDown(direction int) (down, known bool) {
+	host, _, _ := terminalWindow()
+	foreground, _, _ := getForeground.Call()
+	if host == 0 || foreground != host {
+		return false, false
+	}
+	key := uintptr(0x25) // VK_LEFT
+	if direction > 0 {
+		key = 0x27 // VK_RIGHT
+	}
+	state, _, _ := getAsyncKeyState.Call(key)
+	return state&0x8000 != 0, true
+}
+
 func requestTerminalF11(host uintptr) bool {
 	for _, vk := range []uintptr{0x10, 0x11, 0x12, 0x5b, 0x5c, 0x7a} {
 		state, _, _ := getAsyncKeyState.Call(vk)

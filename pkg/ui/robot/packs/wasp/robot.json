@@ -1,0 +1,36 @@
+{
+  "order": 30,
+  "id": "wasp",
+  "en": "Wasp · Janet van Dyne",
+  "zh": "黄蜂女 · 珍妮特·范戴因",
+  "palette": {
+    "R": "#d5a651",
+    "A": "#f5e9ca",
+    "E": "#fff9dc",
+    "M": "#383343"
+  },
+  "open": [
+    "..............",
+    "AARRRRRRRRRRAA",
+    ".AARRRRRRRRAA.",
+    "..ARRRRRRRRA..",
+    ".RRRERRRRERRR.",
+    "AAARERRRRERAAA",
+    "AAMRRRRRRRRMAA",
+    "A.RRRRRRRRRR.A",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "AARRRRRRRRRRAA",
+    ".AARRRRRRRRAA.",
+    "..ARRRRRRRRA..",
+    ".RRRBRRRRBRRR.",
+    "AAARRRRRRRRAAA",
+    "AAMRRRRRRRRMAA",
+    "A.RRRRRRRRRR.A",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

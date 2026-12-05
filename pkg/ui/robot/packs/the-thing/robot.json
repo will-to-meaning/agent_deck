@@ -1,0 +1,36 @@
+{
+  "order": 28,
+  "id": "the-thing",
+  "en": "The Thing · Ben Grimm",
+  "zh": "石头人 · 本·格里姆",
+  "palette": {
+    "R": "#c47754",
+    "A": "#e7a876",
+    "E": "#33283b",
+    "M": "#754b56"
+  },
+  "open": [
+    "..............",
+    "..RRMMRRMMRR..",
+    "..RMMMAAMMMR..",
+    "..RRRRRRRRRR..",
+    "AARRERRRRERRAA",
+    "AMRRERRRRERRMA",
+    "AAMRRRRRRRRMAA",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "..RRMMRRMMRR..",
+    "..RMMMAAMMMR..",
+    "..RRRRRRRRRR..",
+    "AARRBRRRRBRRAA",
+    "AMRRRRRRRRRRMA",
+    "AAMRRRRRRRRMAA",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

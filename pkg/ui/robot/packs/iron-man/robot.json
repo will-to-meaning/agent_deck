@@ -1,0 +1,36 @@
+{
+  "order": 1,
+  "id": "iron-man",
+  "en": "Iron Man · Tony Stark",
+  "zh": "钢铁侠 · 托尼·斯塔克",
+  "palette": {
+    "R": "#ab3541",
+    "A": "#f2ad59",
+    "E": "#f4feff",
+    "M": "#8df4ff"
+  },
+  "open": [
+    "..............",
+    "..RRRRMMRRRR..",
+    "..RAAAMMAAAR..",
+    "..ARRRRRRRRA..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..AAR....RAA..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "..RRRRMMRRRR..",
+    "..RAAAMMAAAR..",
+    "..ARRRRRRRRA..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..AAR....RAA..",
+    ".............."
+  ]
+}

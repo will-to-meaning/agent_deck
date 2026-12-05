@@ -1,0 +1,36 @@
+{
+  "order": 11,
+  "id": "daredevil",
+  "en": "Daredevil · Matt Murdock",
+  "zh": "夜魔侠 · 马特·默多克",
+  "palette": {
+    "R": "#a9364b",
+    "A": "#df6270",
+    "E": "#2d1a2b",
+    "M": "#ff9a8c"
+  },
+  "open": [
+    "...A......A...",
+    "..RARRRRRRAR..",
+    "M.RRRRRRRRRR.M",
+    "MMRRRRRRRRRRMM",
+    "MRRRERRRRERRRM",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "...A......A...",
+    "..RARRRRRRAR..",
+    "M.RRRRRRRRRR.M",
+    "MMRRRRRRRRRRMM",
+    "MRRRBRRRRBRRRM",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "order": 10,
+  "id": "moon-knight",
+  "en": "Moon Knight · Marc Spector",
+  "zh": "月光骑士 · 马克·斯佩克特",
+  "palette": {
+    "R": "#c9d6df",
+    "A": "#6887ad",
+    "E": "#25314c",
+    "M": "#fbefcc"
+  },
+  "open": [
+    "....M....M....",
+    "..RRMMRRMMRR..",
+    "..RRRMMMMRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".ARRERRRRERRA.",
+    "..RRRRRRRRRR..",
+    "..AARRRRRRAA..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "....M....M....",
+    "..RRMMRRMMRR..",
+    "..RRRMMMMRRR..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..AARRRRRRAA..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "order": 6,
+  "id": "hawkeye",
+  "en": "Hawkeye · Clint Barton",
+  "zh": "鹰眼 · 克林特·巴顿",
+  "palette": {
+    "R": "#7652a2",
+    "A": "#b8a7e6",
+    "E": "#211936",
+    "M": "#dedbf9"
+  },
+  "open": [
+    "..............",
+    "..RRRRRRRRRR..",
+    ".AAARRRRRRAAA.",
+    "A.RRRRRRRRRR.A",
+    "AMRRERRRRERRMA",
+    "AMMRERRRRERMMA",
+    "AMRRRRRRRRRRMA",
+    ".ARRRRRRRRRRA.",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "..RRRRRRRRRR..",
+    ".AAARRRRRRAAA.",
+    "A.RRRRRRRRRR.A",
+    "AMRRBRRRRBRRMA",
+    "AMMRRRRRRRRMMA",
+    "AMRRRRRRRRRRMA",
+    ".ARRRRRRRRRRA.",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

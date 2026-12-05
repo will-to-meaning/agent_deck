@@ -1,0 +1,36 @@
+{
+  "order": 25,
+  "id": "mister-fantastic",
+  "en": "Mister Fantastic · Reed Richards",
+  "zh": "神奇先生 · 里德·理查兹",
+  "palette": {
+    "R": "#5588bd",
+    "A": "#aadddf",
+    "E": "#12233a",
+    "M": "#313f72"
+  },
+  "open": [
+    "..............",
+    "A.RRRRRRRRRR.A",
+    "AARRRRRRRRRRAA",
+    ".ARRRRRRRRRRA.",
+    ".ARRERRRRERRA.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "A.RRRRRRRRRR.A",
+    "AARRRRRRRRRRAA",
+    ".ARRRRRRRRRRA.",
+    ".ARRBRRRRBRRA.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

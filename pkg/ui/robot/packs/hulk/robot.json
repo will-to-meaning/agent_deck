@@ -1,0 +1,36 @@
+{
+  "order": 4,
+  "id": "hulk",
+  "en": "Hulk · Bruce Banner",
+  "zh": "浩克 · 布鲁斯·班纳",
+  "palette": {
+    "R": "#78b55e",
+    "A": "#b6df78",
+    "E": "#203127",
+    "M": "#6c4b8f"
+  },
+  "open": [
+    "..............",
+    "..RRRAAAARRR..",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "AARRERRRRERRAA",
+    "AARRERRRRERRAA",
+    "AARRRRRRRRRRAA",
+    "..MMMMMMMMMM..",
+    "..M.M....M.M..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "..RRRAAAARRR..",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "AARRBRRRRBRRAA",
+    "AARRRRRRRRRRAA",
+    "AARRRRRRRRRRAA",
+    "..MMMMMMMMMM..",
+    "..M.M....M.M..",
+    ".............."
+  ]
+}

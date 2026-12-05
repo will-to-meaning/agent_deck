@@ -1,0 +1,36 @@
+{
+  "order": 16,
+  "id": "magneto",
+  "en": "Magneto · Erik Lehnsherr",
+  "zh": "万磁王 · 埃里克·兰谢尔",
+  "palette": {
+    "R": "#a74d66",
+    "A": "#a57de6",
+    "E": "#281a41",
+    "M": "#e8c6fa"
+  },
+  "open": [
+    "...AAAAAAAA...",
+    "..RAMRRRRMAR..",
+    "..RARRRRRRAR..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    "AARRERRRRERRAA",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "...AAAAAAAA...",
+    "..RAMRRRRMAR..",
+    "..RARRRRRRAR..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    "AARRRRRRRRRRAA",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

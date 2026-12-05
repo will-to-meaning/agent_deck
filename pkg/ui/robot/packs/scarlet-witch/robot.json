@@ -1,0 +1,36 @@
+{
+  "order": 18,
+  "id": "scarlet-witch",
+  "en": "Scarlet Witch · Wanda Maximoff",
+  "zh": "绯红女巫 · 旺达·马克西莫夫",
+  "palette": {
+    "R": "#a84667",
+    "A": "#e85b91",
+    "E": "#3b1d40",
+    "M": "#f7a9c4"
+  },
+  "open": [
+    "..............",
+    "M.RRRRRRRRRR.M",
+    "AMRRRRMMRRRRMA",
+    ".AMRRRRRRRRMA.",
+    ".RARERRRRERAR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..AMRRRRRRMA..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "M.RRRRRRRRRR.M",
+    "AMRRRRMMRRRRMA",
+    ".AMRRRRRRRRMA.",
+    ".RARBRRRRBRAR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..AMRRRRRRMA..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

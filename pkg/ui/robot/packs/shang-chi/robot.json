@@ -1,0 +1,36 @@
+{
+  "order": 9,
+  "id": "shang-chi",
+  "en": "Shang-Chi · Zheng Shang-Chi",
+  "zh": "尚气 · 十环",
+  "palette": {
+    "R": "#a44e55",
+    "A": "#6d3650",
+    "E": "#33223b",
+    "M": "#ffd787"
+  },
+  "open": [
+    "..............",
+    "M.RRRRRRRRRR.M",
+    "M.RAAAAAAAAR.M",
+    "M.RRRRRRRRRR.M",
+    "MRRRERRRRERRRM",
+    "MRRRERRRRERRRM",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "M.RRRRRRRRRR.M",
+    "M.RAAAAAAAAR.M",
+    "M.RRRRRRRRRR.M",
+    "MRRRBRRRRBRRRM",
+    "MRRRRRRRRRRRRM",
+    "..RRRRRRRRRR..",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

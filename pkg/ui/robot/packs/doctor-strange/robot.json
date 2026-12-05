@@ -1,0 +1,36 @@
+{
+  "order": 8,
+  "id": "doctor-strange",
+  "en": "Doctor Strange · Stephen Strange",
+  "zh": "奇异博士 · 斯蒂芬·斯特兰奇",
+  "palette": {
+    "R": "#4f73a8",
+    "A": "#b34865",
+    "E": "#fef5cf",
+    "M": "#ffce75"
+  },
+  "open": [
+    ".MM........MM.",
+    "M.RMRRRRRRMR.M",
+    "M.RMRRRRRRMR.M",
+    ".MMRRRRRRRRMM.",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RARRRRRRAR..",
+    "..AAR....RAA..",
+    ".............."
+  ],
+  "closed": [
+    ".MM........MM.",
+    "M.RMRRRRRRMR.M",
+    "M.RMRRRRRRMR.M",
+    ".MMRRRRRRRRMM.",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RARRRRRRAR..",
+    "..AAR....RAA..",
+    ".............."
+  ]
+}

@@ -150,6 +150,9 @@ func (m transcriptMenu) borderRows() []string {
 func (v *workspaceView) renderTranscriptMenu(now time.Time) {
 	menu := v.selection.menu()
 	b := menu.bounds
+	if b.width != 0 {
+		v.drawMenuRobot(b, now)
+	}
 	if b.width == 0 || v.transcriptFlight.assembling && v.transcriptFlight.menuBounds == b &&
 		!v.workspace.motionOff && v.transcriptFlight.active(now) {
 		return

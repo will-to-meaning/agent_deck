@@ -1,0 +1,36 @@
+{
+  "order": 24,
+  "id": "silver-surfer",
+  "en": "Silver Surfer · Norrin Radd",
+  "zh": "银影侠 · 诺林·拉德",
+  "palette": {
+    "R": "#a0b5c9",
+    "A": "#dbe9f0",
+    "E": "#263749",
+    "M": "#6f8ba7"
+  },
+  "open": [
+    "..............",
+    "..RRRRRRRRRR..",
+    "..RRAAAAAARR..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..MMRRRRRRMM..",
+    ".AAAAAAAAAAAA.",
+    "..AAAAAAAAAA.."
+  ],
+  "closed": [
+    "..............",
+    "..RRRRRRRRRR..",
+    "..RRAAAAAARR..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..MMRRRRRRMM..",
+    ".AAAAAAAAAAAA.",
+    "..AAAAAAAAAA.."
+  ]
+}

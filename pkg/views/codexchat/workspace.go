@@ -8,6 +8,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
+	"github.com/kira-peter/agent_deck/pkg/ui/robot"
 	"github.com/kira-peter/agent_deck/pkg/views"
 )
 
@@ -413,6 +414,8 @@ type workspaceView struct {
 	referenceCloseHits  []referenceCloseHit
 	selection           transcriptSelection
 	transcriptFlight    transcriptFlight
+	menuRobot           robot.Design
+	menuBlink           robot.Blink
 }
 
 func (v *workspaceView) Metadata() views.Metadata {
@@ -426,6 +429,7 @@ func (v *workspaceView) Metadata() views.Metadata {
 func (v *workspaceView) Init(screen tcell.Screen) error {
 	v.screen = screen
 	v.versionLabel = core.VersionLabel()
+	v.menuRobot = robot.Load().Active()
 	v.focusSince = time.Now()
 	// Replies received while the workspace was away are already history.
 	for _, c := range v.workspace.tabs {

@@ -1,0 +1,36 @@
+{
+  "order": 14,
+  "id": "cyclops",
+  "en": "Cyclops · Scott Summers",
+  "zh": "镭射眼 · 斯科特·萨默斯",
+  "palette": {
+    "R": "#4f66a3",
+    "A": "#f4d059",
+    "E": "#fff1f1",
+    "M": "#ff6a7e"
+  },
+  "open": [
+    "..............",
+    "..AAAAAAAAAA..",
+    ".MMMMMMMMMMMM.",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".RRRERRRRERRR.",
+    "..RRRRRRRRRR..",
+    "..RARRRRRRAR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "..AAAAAAAAAA..",
+    ".MMMMMMMMMMMM.",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".RRRRRRRRRRRR.",
+    "..RRRRRRRRRR..",
+    "..RARRRRRRAR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "order": 19,
+  "id": "star-lord",
+  "en": "Star-Lord · Peter Quill",
+  "zh": "星爵 · 彼得·奎尔",
+  "palette": {
+    "R": "#a7615d",
+    "A": "#eac39f",
+    "E": "#ffd0d0",
+    "M": "#83547b"
+  },
+  "open": [
+    "..............",
+    "..AMMMMMMMMA..",
+    "..RMAMAAMAMR..",
+    "..RRRRRRRRRR..",
+    ".RRRERRRRERRR.",
+    ".ARRERRRRERRA.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ],
+  "closed": [
+    "..............",
+    "..AMMMMMMMMA..",
+    "..RMAMAAMAMR..",
+    "..RRRRRRRRRR..",
+    ".RRRBRRRRBRRR.",
+    ".ARRRRRRRRRRA.",
+    ".ARRRRRRRRRRA.",
+    "..RRRRRRRRRR..",
+    "..R.R....R.R..",
+    ".............."
+  ]
+}
