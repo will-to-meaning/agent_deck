@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 )
@@ -60,5 +61,52 @@ func TestSlashReviewUsesBaseBranchRPC(t *testing.T) {
 	v.applySlashReplies()
 	if c.turnID != "review-turn" || v.slash.waiting {
 		t.Fatal("the review acknowledgment should be displayed")
+	}
+}
+
+func TestSlashPanelUsesTheTranscriptDividerAndAlignedDescriptions(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	const width, height = 80, 28
+	screen.SetSize(width, height)
+	c := &chat{ready: true}
+	pane := &paneScreen{Screen: screen, paneBounds: paneBounds{width: width, height: height}, focused: true}
+	c.screen = pane
+	c.render()
+	input := height - 2 - layoutDraft(nil, 0, width, height).rows
+	if r, _, _, _ := screen.GetContent(2, input-1); r != '─' {
+		t.Fatal("the closed divider should be above the composer")
+	}
+	screen.Clear()
+	pane.slash = &slashPanel{query: "/st", choices: []slashCommand{{name: "status", en: "Session status", zh: "会话状态"}, {name: "stop", en: "Stop", zh: "停止"}}}
+	rows, _ := pane.slash.height((input-4)/2, time.Time{})
+	c.render()
+	divider := input - 1 - rows
+	if r, _, _, _ := screen.GetContent(2, divider); r != '─' {
+		t.Fatal("opening the menu should move the transcript divider upward")
+	}
+	for i := range 2 {
+		if r, _, _, _ := screen.GetContent(2, divider+1+i); r != '/' {
+			t.Fatalf("command %d is not left aligned", i)
+		}
+		_, _, detail, _ := screen.GetContent(26, divider+1+i)
+		fg, _, _ := detail.Decompose()
+		muted, _, _ := chartDim.Decompose()
+		if fg != muted {
+			t.Fatalf("description %d does not use the shared muted column", i)
+		}
+	}
+	if r, _, _, _ := screen.GetContent(2, input); r != '/' {
+		t.Fatal("the query should stay in the composer")
+	}
+	pane.slash.openedAt = time.Now()
+	if initial, active := pane.slash.height(10, pane.slash.openedAt); initial != 0 || !active {
+		t.Fatal("the divider should start closed")
+	}
+	if end, active := pane.slash.height(10, pane.slash.openedAt.Add(slashPanelDuration)); end != 10 || active {
+		t.Fatal("the divider should reach the full panel height")
 	}
 }

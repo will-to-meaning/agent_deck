@@ -42,7 +42,12 @@ func (c *chat) render() {
 		return
 	}
 	c.renderStatusLine(width)
-	if len(c.prompts) > 0 {
+	pane, _ := c.screen.(*paneScreen)
+	var slash *slashPanel
+	if pane != nil {
+		slash = pane.slash
+	}
+	if len(c.prompts) > 0 && slash == nil {
 		c.renderPrompt(width, height)
 		return
 	}
@@ -53,6 +58,11 @@ func (c *chat) render() {
 	if len(c.draftReferences) > 0 {
 		transcriptBottom--
 	}
+	slashRows := 0
+	if slash != nil {
+		slashRows, pane.slashOpening = slash.height((transcriptBottom-3)/2, pane.transcriptFrameAt)
+		transcriptBottom -= slashRows
+	}
 	y := 3
 	if y < transcriptBottom {
 		showDots := c.tokenDotsFit(transcriptBottom)
@@ -60,7 +70,6 @@ func (c *chat) render() {
 		if showDots {
 			closedEnd++
 		}
-		pane, _ := c.screen.(*paneScreen)
 		var now time.Time
 		if pane != nil {
 			now = pane.transcriptFrameAt
@@ -100,15 +109,24 @@ func (c *chat) render() {
 	if transcriptBottom >= 3 {
 		c.draw(2, transcriptBottom, width-4, strings.Repeat("─", width-4), borderStyle)
 	}
+	if slash != nil {
+		slash.draw(c.screen, width, transcriptBottom+1, slashRows)
+	}
 	if len(c.draftReferences) > 0 {
 		c.renderReferenceBadge(width, inputTop-1)
 	}
-	if draft.compact {
+	if slash != nil {
+		slash.drawQuery(c.screen, width, inputTop)
+	} else if draft.compact {
 		c.renderCompactDraft(width, inputTop)
 	} else {
 		c.renderInput(width, inputTop, draft.rows, draft.lines, draft.cursorRow)
 	}
 	if pane, ok := c.screen.(*paneScreen); ok && !pane.focused {
+		return
+	}
+	if slash != nil {
+		c.draw(2, height-1, width-4, slash.hint, chartDim)
 		return
 	}
 	keys := local(" · Enter Newline · Ctrl+Enter Send", " · Enter 换行 · Ctrl+Enter 发送")

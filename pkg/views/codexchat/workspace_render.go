@@ -78,7 +78,6 @@ func (v *workspaceView) Render() error {
 	screen.Fill(' ', baseStyle)
 	screen.HideCursor()
 	defer screen.Show()
-	defer v.drawSlash(width, height)
 	defer v.renderRootFan(width, height)
 	if width < minPaneWidth || height < minPaneHeight+workspaceTop+1 {
 		if v.closingAll || v.restoring != nil {
@@ -95,6 +94,7 @@ func (v *workspaceView) Render() error {
 	defer v.scheduleFrame(elapsed)
 	if len(w.tabs) == 0 && v.motion == nil {
 		v.renderEmpty(width, height, elapsed, now)
+		v.drawEmptySlash(width, height, now)
 		return nil
 	}
 	area := paneBounds{width: width, height: height - workspaceTop - 1, y: workspaceTop}
@@ -144,6 +144,10 @@ func (v *workspaceView) Render() error {
 		v.renderWorkspaceFooter(width, height-1, local("F3 / Esc Close Token details", "F3 / Esc 关闭 Token 详情"), now)
 		return nil
 	}
+	var slash *slashPanel
+	if v.slash != nil {
+		slash = v.slash.panel()
+	}
 	for i, entry := range panes {
 		bounds := entry.bounds
 		c := entry.chat
@@ -152,6 +156,9 @@ func (v *workspaceView) Render() error {
 		content := entry.content()
 		framed := entry.framed
 		pane := &paneScreen{Screen: screen, paneBounds: content, focused: focused && !entry.reveal, dimmed: selecting && !focused && !entry.reveal, flashing: flashing, chatAppearance: appearance}
+		if slash != nil && v.slash.pane == c && !entry.reveal {
+			pane.slash = slash
+		}
 		if !entry.reveal {
 			pane.addTranscriptRow = func(x, y int, row transcriptRow, message *transcriptMessage) {
 				hitX, hitWidth := x, textwidth.StringWidth(row.text)
@@ -212,7 +219,7 @@ func (v *workspaceView) Render() error {
 				historyRail: pane.historyRail,
 			})
 		}
-		v.transcriptAnimating = v.transcriptAnimating || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding || pane.historyHighlighting
+		v.transcriptAnimating = v.transcriptAnimating || pane.slashOpening || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding || pane.historyHighlighting
 		c.screen = nil
 		c.mu.Unlock()
 		if entry.reveal {
@@ -496,6 +503,8 @@ type paneScreen struct {
 	tokenDotsAnimating  bool
 	chartSweeping       bool
 	historySliding      bool
+	slashOpening        bool
+	slash               *slashPanel
 	historyHighlighting bool
 	statusPhase         time.Duration
 	chatAppearance      map[string]string

@@ -1,15 +1,19 @@
 package codexchat
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
+	visual "github.com/will-to-meaning/terminal_visuals"
 )
 
 type slashCommand struct {
@@ -57,6 +61,7 @@ type slashMenu struct {
 	title            string
 	lines            []string
 	waiting          bool
+	openedAt         time.Time
 }
 
 func (v *workspaceView) beginSlash() bool {
@@ -74,7 +79,7 @@ func (v *workspaceView) beginSlash() bool {
 		}
 		pane.listSlashSkills()
 	}
-	v.slash = &slashMenu{pane: pane}
+	v.slash = &slashMenu{pane: pane, openedAt: time.Now()}
 	return true
 }
 
@@ -218,61 +223,131 @@ func (m *slashMenu) show(title string, lines ...string) {
 	m.title, m.lines, m.offset, m.waiting = title, lines, 0, false
 }
 
-func (v *workspaceView) drawSlash(width, height int) {
-	m := v.slash
-	if m == nil || width < 12 || height < 8 {
+const slashPanelDuration = 280 * time.Millisecond
+
+type slashPanel struct {
+	query, hint      string
+	choices          []slashCommand
+	lines            []string
+	selected, offset int
+	openedAt         time.Time
+	result           bool
+}
+
+func (m *slashMenu) panel() *slashPanel {
+	p := &slashPanel{
+		query: "/" + string(m.query), openedAt: m.openedAt,
+		hint: local("↑↓ Select · Tab Complete · Enter Run · Esc Close", "↑↓ 选择 · Tab 补全 · Enter 执行 · Esc 关闭"),
+	}
+	if m.title != "" {
+		p.query, p.lines, p.offset = m.title, m.lines, m.offset
+		p.result = true
+		p.hint = local("↑↓ Scroll · Esc Close", "↑↓ 翻阅 · Esc 关闭")
+		return p
+	}
+	p.choices, p.selected = m.commands(), m.selected
+	if len(p.choices) == 0 {
+		p.lines = []string{local("No matching commands", "没有匹配的命令")}
+	}
+	for i := range p.choices {
+		if why := p.choices[i].unavailable(m.pane); why != "" {
+			p.choices[i].en, p.choices[i].zh = why, why
+		}
+	}
+	return p
+}
+
+func (p *slashPanel) height(available int, now time.Time) (rows int, animating bool) {
+	rows = min(12, max(0, available))
+	if now.IsZero() || p.openedAt.IsZero() || rows == 0 {
+		return rows, false
+	}
+	progress := min(1, max(0, float64(now.Sub(p.openedAt))/float64(slashPanelDuration)))
+	return int(math.Round(float64(rows) * visual.EaseInOutCubic(progress))), progress < 1
+}
+
+func slashPanelText(screen tcell.Screen, x, y, width int, value string, style tcell.Style) {
+	if width > 0 {
+		textwidth.Draw(screen, x, y, textwidth.Truncate(cleanLine(value), width), style)
+	}
+}
+
+func (p *slashPanel) draw(screen tcell.Screen, width, top, rows int) {
+	if rows <= 0 {
 		return
 	}
-	maxRows := min(12, height-6)
+	const left = 2
+	contentWidth := width - 4
+	commandWidth := min(22, contentWidth/2)
+	detailX := left + commandWidth + 2
+	if len(p.choices) == 0 {
+		offset := min(p.offset, max(0, len(p.lines)-rows))
+		for i, line := range p.lines[offset:min(len(p.lines), offset+rows)] {
+			slashPanelText(screen, left, top+i, contentWidth, line, chartDim)
+		}
+		return
+	}
+	selected := min(p.selected, len(p.choices)-1)
+	start := max(0, min(selected, len(p.choices)-rows))
+	for i, command := range p.choices[start:min(len(p.choices), start+rows)] {
+		y := top + i
+		commandStyle, detailStyle := baseStyle.Foreground(inkColor(ink.Text)), chartDim
+		if i+start == selected {
+			background := inkColor(ink.Raised)
+			commandStyle = commandStyle.Foreground(inkColor(ink.Accent)).Background(background).Bold(true)
+			detailStyle = detailStyle.Background(background)
+			paintRow(screen, left, y, contentWidth, commandStyle)
+		}
+		slashPanelText(screen, left, y, commandWidth, slashCommandLabel(command), commandStyle)
+		detail := local(command.en, command.zh)
+		if command.usage != "" {
+			detail += "  ·  " + command.usage
+		}
+		slashPanelText(screen, detailX, y, width-2-detailX, detail, detailStyle)
+	}
+}
+
+func (p *slashPanel) drawQuery(screen tcell.Screen, width, y int) {
 	style := baseStyle.Background(inkColor(ink.Raised))
-	panelWidth := min(90, width-4)
-	x := (width - panelWidth) / 2
-	var lines []string
-	var selected = -1
-	title := "/" + string(m.query)
-	footer := local("↑↓ Select · Tab Complete · Enter Run · Ctrl+J Draft · Esc Close", "↑↓ 选择 · Tab 补全 · Enter 执行 · Ctrl+J 写入草稿 · Esc 关闭")
-	if m.title != "" {
-		title = m.title
-		start := min(m.offset, max(0, len(m.lines)-1))
-		lines = m.lines[start:min(len(m.lines), start+maxRows)]
-		footer = local("↑↓ Scroll · Esc Close", "↑↓ 翻阅 · Esc 关闭")
-	} else {
-		choices := m.commands()
-		if len(choices) == 0 {
-			lines = []string{local("No matching commands", "没有匹配的命令")}
-		} else {
-			selection := min(m.selected, len(choices)-1)
-			start := max(0, min(selection, len(choices)-maxRows))
-			selected = selection - start
-			for _, c := range choices[start:min(len(choices), start+maxRows)] {
-				detail := local(c.en, c.zh)
-				if why := c.unavailable(m.pane); why != "" {
-					detail = why
-				}
-				lines = append(lines, slashCommandLabel(c)+"  "+detail)
-			}
-		}
+	paintRow(screen, 1, y, width-2, style)
+	available := width - 5
+	value := p.query
+	cells := textwidth.StringWidth(value)
+	for cells > available {
+		_, size := utf8.DecodeRuneInString(value)
+		cells -= textwidth.StringWidth(value[:size])
+		value = value[size:]
 	}
-	y := height - 4 - len(lines)
-	draw := func(y int, s string, fill tcell.Style) {
-		paintRow(v.screen, x, y, panelWidth, fill)
-		textwidth.Draw(v.screen, x+1, y, textwidth.Truncate(cleanLine(s), panelWidth-2), fill)
+	slashPanelText(screen, 2, y, available, value, style)
+	if !p.result {
+		screen.ShowCursor(2+cells, y)
 	}
-	draw(y, title, style.Foreground(inkColor(ink.Accent)).Bold(true))
-	for i, line := range lines {
-		fill := style
-		if i == selected {
-			fill = fill.Reverse(true)
-		}
-		draw(y+i+1, line, fill)
+}
+
+func (v *workspaceView) drawEmptySlash(width, height int, now time.Time) {
+	if v.slash == nil {
+		return
 	}
-	draw(y+len(lines)+1, footer, style)
-	v.screen.HideCursor()
+	p := v.slash.panel()
+	if v.workspace.motionOff {
+		now = time.Time{}
+	}
+	rows, animating := p.height((height-workspaceTop-4)/2, now)
+	v.transcriptAnimating = v.transcriptAnimating || animating
+	bottom := height - 4
+	top := bottom - rows
+	for y := top; y <= bottom+2; y++ {
+		paintRow(v.screen, 2, y, width-4, baseStyle)
+	}
+	slashPanelText(v.screen, 2, top, width-4, strings.Repeat("─", width-4), borderStyle)
+	p.draw(v.screen, width, top+1, rows)
+	p.drawQuery(v.screen, width, bottom+1)
+	slashPanelText(v.screen, 2, bottom+2, width-4, p.hint, chartDim)
 }
 
 func slashCommandLabel(c slashCommand) string {
 	if strings.HasPrefix(c.name, "$") {
 		return c.name
 	}
-	return strings.TrimSpace("/" + c.name + " " + c.usage)
+	return "/" + c.name
 }
