@@ -10,16 +10,17 @@ import (
 )
 
 type workspaceTabMenu struct {
-	at          transcriptPoint
-	pane        *chat
-	pressed     int
-	pressedRoot bool
-	held        bool
-	animated    menuKind
-	flight      transcriptFlight
-	shown       tabMenuLayout
-	root        tabMenuLayout
-	screen      transcriptPoint
+	at            transcriptPoint
+	pane          *chat
+	pressed       int
+	pressedRoot   bool
+	pressedParent bool
+	held          bool
+	animated      menuKind
+	flight        transcriptFlight
+	shown         tabMenuLayout
+	root          tabMenuLayout
+	screen        transcriptPoint
 }
 
 type tabMenuLayout struct {
@@ -44,15 +45,29 @@ func (v *workspaceView) tabMenuLayout(width, height int) tabMenuLayout {
 		}
 		return layout
 	}
+	parent, selected := v.tabMenuParent(width, height)
+	return fitTabMenuChild(parent, selected, title, rows, v.menu.list.Selected, width, height)
+}
+
+func (v *workspaceView) tabMenuParent(width, height int) (tabMenuLayout, int) {
 	root := v.tabMenuRoot(width, height)
-	b := root.bounds
+	selected := v.fanTrail[0].menu.list.Selected
+	if len(v.fanTrail) == 2 && v.fanTrail[1].menu.kind == menuChatAppearance {
+		p := v.fanTrail[1]
+		return fitTabMenuChild(root, selected, local("Chat appearance", "聊天界面"), p.rows, p.menu.list.Selected, width, height), p.menu.list.Selected
+	}
+	return root, selected
+}
+
+func fitTabMenuChild(parent tabMenuLayout, parentSelected int, title string, rows []menuRow, selected, width, height int) tabMenuLayout {
+	b := parent.bounds
 	left, right := b.x, width-(b.x+b.width)
-	at := transcriptPoint{b.x + b.width, b.y + 3 + v.fanTrail[0].menu.list.Selected - root.start}
+	at := transcriptPoint{b.x + b.width, b.y + 3 + parentSelected - parent.start}
 	available := right
 	if left > right {
 		available = left
 	}
-	layout := fitTabMenu(title, rows, v.menu.list.Selected, at, width, height, available)
+	layout := fitTabMenu(title, rows, selected, at, width, height, available)
 	if left > right {
 		layout.bounds.x = b.x - layout.bounds.width
 	}
@@ -137,6 +152,11 @@ func (v *workspaceView) handleTabMenuMouse(event *tcell.EventMouse) error {
 				break
 			}
 			if v.menu.kind != menuRoot {
+				parent, _ := v.tabMenuParent(width, height)
+				if len(v.fanTrail) == 2 && v.fanTrail[1].menu.kind == menuChatAppearance && parent.contains(x, y) {
+					m.pressed, m.pressedParent = parent.rowAt(x, y), true
+					break
+				}
 				root := v.tabMenuRoot(width, height)
 				if root.contains(x, y) {
 					m.pressed, m.pressedRoot = root.rowAt(x, y), true
@@ -152,6 +172,14 @@ func (v *workspaceView) handleTabMenuMouse(event *tcell.EventMouse) error {
 		m.pressed = -1
 		m.pressedRoot = false
 		m.held = false
+		if m.pressedParent {
+			m.pressedParent = false
+			parent, _ := v.tabMenuParent(width, height)
+			row = parent.rowAt(x, y)
+			if row >= 0 && row == pressed {
+				v.popMenu()
+			}
+		}
 		if root && v.menu.kind != menuRoot {
 			row = v.tabMenuRoot(width, height).rowAt(x, y)
 			if row >= 0 && row == pressed {
@@ -184,7 +212,11 @@ func (v *workspaceView) drawTabMenu(width, height int, now time.Time) {
 	state := v.tabMenu
 	if v.menu.kind != menuRoot {
 		root := v.tabMenuRoot(width, height)
-		defer v.paintTabMenu(root, v.fanTrail[0].menu.list.Selected)
+		v.paintTabMenu(root, v.fanTrail[0].menu.list.Selected)
+		if len(v.fanTrail) == 2 && v.fanTrail[1].menu.kind == menuChatAppearance {
+			parent, selected := v.tabMenuParent(width, height)
+			v.paintTabMenu(parent, selected)
+		}
 	} else {
 		if state.screen != (transcriptPoint{width, height}) ||
 			(state.root.bounds.width != 0 && (v.menu.list.Selected < state.root.start || v.menu.list.Selected >= state.root.end)) {

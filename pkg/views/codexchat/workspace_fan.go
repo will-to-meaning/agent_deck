@@ -90,13 +90,30 @@ func (v *workspaceView) renderRootFan(width, height int) {
 		selected, elapsed = v.fanClosedSelection, time.Since(v.fanClosedAt)
 	}
 	levels := v.fanLayouts(width, height, rows, selected, closing)
+	last := len(levels) - 1
+	activeAge := visual.FanOpenDuration(len(levels[last].rows))
+	if !v.workspace.motionOff && !wrapping {
+		activeAge = elapsed
+	}
+	// Paint every backdrop first so a child's shadow cannot erase parent labels.
 	for i, level := range levels {
-		last := i == len(levels)-1
-		age := visual.FanOpenDuration(len(level.rows))
-		if last && !v.workspace.motionOff && !wrapping {
-			age = elapsed
+		shade := 1.0
+		if i == last {
+			shade = visual.FanAt(len(level.rows), activeAge, closing).Shade
 		}
-		v.drawFan(area, level, age, last && closing, !last)
+		if shade > 0 {
+			regions := level.layout.ShadeRegions()
+			v.shadeCells(area, regions, shade, visual.FanFeather, func(x, y int) float64 {
+				return visual.FanShade(x, y, area, regions)
+			})
+		}
+	}
+	for i, level := range levels {
+		age := visual.FanOpenDuration(len(level.rows))
+		if i == last {
+			age = activeAge
+		}
+		v.drawFan(area, level, age, i == last && closing, i != last)
 	}
 	anchor := levels[len(levels)-1].layout.Anchor
 	if !closing {
@@ -138,22 +155,165 @@ func (v *workspaceView) fanLayouts(width, height int, rows []menuRow, selected i
 		var layout visual.FanLayout
 		if len(levels) == 0 {
 			layout = visual.PaneFan(screen, pane, widths, selection)
+			// Reserve space at the opposite edge even before opening a submenu.
+			// Keep the pane's original connector direction in split layouts.
+			reserve := min(32, (pane.Width*2)/5)
+			edge := pane.X + pane.Width - reserve
+			for j := range layout.Options {
+				option := &layout.Options[j]
+				if layout.Direction == visual.FanLeft {
+					right := option.X + option.Width
+					option.X = max(option.X, pane.X+reserve)
+					option.Width = max(0, right-option.X)
+				} else {
+					option.Width = max(0, min(option.Width, edge-option.X))
+				}
+				if option.Index == selection {
+					layout.Anchor.X, layout.Anchor.Width = option.X, option.Width
+				}
+			}
 		} else {
 			layout = visual.ChildFan(pane, levels[len(levels)-1].layout, widths, selection)
 		}
-		levels = append(levels, fanLevel{rows, layout})
+		levels = append(levels, fanLevel{rows: rows, layout: layout})
 	}
 	if !closing {
 		for _, parent := range v.fanTrail {
-			rows := append([]menuRow(nil), parent.rows...)
-			if selected := parent.menu.list.Selected; selected >= 0 && selected < len(rows) {
-				rows[selected].detail = ""
-			}
-			appendLevel(rows, parent.menu.list.Selected)
+			appendLevel(parent.rows, parent.menu.list.Selected)
 		}
 	}
 	appendLevel(rows, selected)
+	if len(levels) > 1 {
+		selections := make([]int, 0, len(levels))
+		for _, parent := range v.fanTrail {
+			selections = append(selections, parent.menu.list.Selected)
+		}
+		layoutFanColumns(pane, levels, append(selections, selected))
+	}
 	return levels
+}
+
+// Reserve a column for each open menu. Size columns by display cells so
+// wide glyphs and details on unselected rows also clear the next level.
+func layoutFanColumns(pane visual.FanRect, levels []fanLevel, selections []int) {
+	n := len(levels) - 1
+	root := levels[0].layout
+	leftward := root.Direction == visual.FanLeft
+	edge := root.Anchor.X + root.Anchor.Width
+	if leftward {
+		edge = root.Anchor.X
+	}
+	for _, opt := range root.Options {
+		if opt.Width == 0 {
+			continue
+		}
+		if leftward {
+			edge = min(edge, opt.X)
+		} else {
+			edge = max(edge, opt.X+opt.Width)
+		}
+	}
+	room := pane.X + pane.Width - edge
+	if leftward {
+		room = edge - pane.X
+	}
+	gap := min(4, max(1, (room-1)/n-1))
+	budget := room - 1 - gap*n
+	if budget < n || pane.Height < 1 {
+		return
+	}
+	widths := make([]int, len(levels))
+	desired := make([]int, len(levels))
+	for i, level := range levels {
+		for _, row := range level.rows {
+			desired[i] = max(desired[i], textwidth.StringWidth(fanLabel(row)))
+		}
+	}
+	for budget > 0 {
+		allocated := false
+		for i := 1; i < len(widths); i++ {
+			if budget > 0 && widths[i] < desired[i] {
+				widths[i]++
+				budget--
+				allocated = true
+			}
+		}
+		if !allocated {
+			break
+		}
+	}
+	x := edge + gap
+	if leftward {
+		x = edge - gap
+	}
+	y := root.Anchor.Y
+	for i := 1; i < len(levels); i++ {
+		level := &levels[i]
+		selected := selections[i]
+		direction := visual.FanRight
+		left := x
+		if leftward {
+			left -= widths[i]
+			direction = visual.FanLeft
+		}
+		layout := visual.FanLayout{Direction: direction}
+		count := min(len(level.rows), pane.Height)
+		first := max(0, min(selected-count/2, len(level.rows)-count))
+		top := max(pane.Y, min(y-(selected-first), pane.Y+pane.Height-count))
+		for j := first; j < first+count; j++ {
+			w := min(widths[i], textwidth.StringWidth(fanLabel(level.rows[j])))
+			start := left
+			if leftward {
+				start += widths[i] - w
+			}
+			pos := visual.FanOption{FanPosition: visual.FanPosition{Index: j, X: start, Y: top + j - first, Distance: min(max(1, len(level.rows)/2), max(j-selected, selected-j))}, Width: w}
+			layout.Options = append(layout.Options, pos)
+			if j == selected {
+				layout.Anchor = visual.FanRect{X: start, Y: pos.Y, Width: w, Height: 1}
+			}
+		}
+		if i > 0 {
+			parent := levels[i-1].layout.Anchor
+			start, end := parent.X+parent.Width, layout.Anchor.X-1
+			if leftward {
+				start, end = layout.Anchor.X+layout.Anchor.Width, parent.X-1
+			}
+			// Route vertical changes in the reserved gap, outside both columns.
+			bend := left - 2
+			if leftward {
+				bend = left + widths[i] + 1
+			}
+			y1, y2 := parent.Y, layout.Anchor.Y
+			if leftward {
+				y1, y2 = y2, y1
+			}
+			for col := start; col <= end; col++ {
+				row := y1
+				if col > bend {
+					row = y2
+				}
+				glyph := '─'
+				if col == bend && y1 != y2 {
+					glyph = '╮'
+					last := '╰'
+					if y2 < y1 {
+						glyph, last = '╯', '╭'
+					}
+					for r := min(y1, y2) + 1; r < max(y1, y2); r++ {
+						layout.Connector = append(layout.Connector, visual.FanCell{FanPoint: visual.FanPoint{X: col, Y: r}, Glyph: '│'})
+					}
+					layout.Connector = append(layout.Connector, visual.FanCell{FanPoint: visual.FanPoint{X: col, Y: y2}, Glyph: last})
+				}
+				layout.Connector = append(layout.Connector, visual.FanCell{FanPoint: visual.FanPoint{X: col, Y: row}, Glyph: glyph})
+			}
+		}
+		level.layout = layout
+		y = layout.Anchor.Y
+		x = left + widths[i] + gap
+		if leftward {
+			x = left - gap
+		}
+	}
 }
 
 func (v *workspaceView) menuDirection(rows []menuRow) visual.FanDirection {
@@ -171,28 +331,19 @@ func (v *workspaceView) menuDirection(rows []menuRow) visual.FanDirection {
 func (v *workspaceView) drawFan(area visual.FanRect, level fanLevel, elapsed time.Duration, closing, muted bool) {
 	frame := visual.FanAt(len(level.rows), elapsed, closing)
 	layout := level.layout
-	if !muted && frame.Shade > 0 {
-		regions := layout.ShadeRegions()
-		v.shadeCells(area, regions, frame.Shade, visual.FanFeather, func(x, y int) float64 {
-			return visual.FanShade(x, y, area, regions)
-		})
-	}
 	accent := baseStyle.Foreground(inkColor(ink.Accent))
 	for _, cell := range layout.Connector[:frame.ConnectorCells(layout)] {
 		v.clearFanCell(area, cell.X, cell.Y)
 		v.screen.SetContent(cell.X, cell.Y, cell.Glyph, nil, accent)
 	}
 	for _, pos := range layout.Options {
-		if muted && pos.Distance != 0 {
-			continue
-		}
 		strength := frame.LabelOpacity(pos.Distance)
 		if strength < .02 {
 			continue
 		}
 		row := level.rows[pos.Index]
 		label := textwidth.Truncate(fanLabel(row), pos.Width)
-		for x := pos.X - 1; x < pos.X+pos.Width; x++ {
+		for x := pos.X; x < pos.X+pos.Width; x++ {
 			v.clearFanCell(area, x, pos.Y)
 		}
 		fg := ink.Text
