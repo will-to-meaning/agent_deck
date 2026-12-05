@@ -123,7 +123,7 @@ func (c *chat) render() {
 			hint += local(" · F2 Show tool details", " · F2 展开工具详情")
 		}
 	}
-	c.draw(2, height-1, width-4, hint+local(" · PgUp/Dn Scroll", " · PgUp/Dn 滚动"), chartDim)
+	c.draw(2, height-1, width-4, hint+local(" · / Commands · PgUp/Dn Scroll", " · / 命令 · PgUp/Dn 滚动"), chartDim)
 }
 
 func (c *chat) tokenDotsFit(transcriptBottom int) bool {

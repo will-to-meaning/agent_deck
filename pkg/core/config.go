@@ -21,13 +21,14 @@ type Config struct {
 
 // DisplayConfig contains display-related settings
 type DisplayConfig struct {
-	Fullscreen      *bool             `json:"fullscreen,omitempty"`
-	TerminalMonitor string            `json:"terminalMonitor,omitempty"`
-	WorkspaceTheme  string            `json:"workspaceTheme,omitempty"`
-	WorkspaceChat   map[string]string `json:"workspaceChat,omitempty"`
-	DateFormat      string            `json:"dateFormat"`   // "relative" or "absolute"
-	SizeUnit        string            `json:"sizeUnit"`     // "auto", "KB", "MB"
-	ItemsPerPage    int               `json:"itemsPerPage"` // Number of items per page in lists
+	SlashHideUnavailable bool              `json:"slashHideUnavailable,omitempty"`
+	Fullscreen           *bool             `json:"fullscreen,omitempty"`
+	TerminalMonitor      string            `json:"terminalMonitor,omitempty"`
+	WorkspaceTheme       string            `json:"workspaceTheme,omitempty"`
+	WorkspaceChat        map[string]string `json:"workspaceChat,omitempty"`
+	DateFormat           string            `json:"dateFormat"`   // "relative" or "absolute"
+	SizeUnit             string            `json:"sizeUnit"`     // "auto", "KB", "MB"
+	ItemsPerPage         int               `json:"itemsPerPage"` // Number of items per page in lists
 }
 
 var (

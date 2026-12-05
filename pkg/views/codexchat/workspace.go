@@ -360,6 +360,7 @@ func (w *workspace) wake() {
 }
 
 type workspaceView struct {
+	slash               *slashMenu
 	modelToast          string
 	modelToastUntil     time.Time
 	workspace           *workspace
@@ -504,12 +505,22 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		v.transcriptFlight = transcriptFlight{}
 		v.screen.Sync()
 	case *tcell.EventPaste:
+		if v.slash != nil {
+			return nil
+		}
 		if !v.tokenDetails && v.restoring == nil {
 			v.handleDraftPaste(event)
 		}
 	case *tcell.EventClipboard:
+		if v.slash != nil {
+			return nil
+		}
 		v.handleDraftClipboard(event)
 	case *tcell.EventInterrupt:
+		if reply, ok := event.Data().(slashReply); ok {
+			v.applySlashReply(reply)
+			return nil
+		}
 		if held, ok := event.Data().(ctrlHoldEvent); ok && held.watch == v.stopCtrlWatch {
 
 			v.ctrlHintSince = held.since.Add(ctrlHintDelay)
@@ -520,6 +531,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			w.queued = false
 			w.wakeMu.Unlock()
 			v.updateWorkspaceQuota(time.Now())
+			v.applySlashReplies()
 			active, overview := w.active, w.overview
 			for i, c := range w.tabs {
 				c.mu.Lock()
@@ -544,6 +556,9 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			}
 		}
 	case *tcell.EventMouse:
+		if v.slash != nil {
+			return nil
+		}
 		if v.restoring != nil {
 			return nil
 		}
@@ -564,6 +579,13 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			v.runTranscriptAction(action, x, y)
 		}
 	case *tcell.EventKey:
+		if v.slash != nil {
+			return v.handleSlash(event)
+		}
+		if !v.closingAll && v.restoring == nil && v.paste == nil && v.bufferedDraft == nil &&
+			event.Key() == tcell.KeyRune && event.Rune() == '/' && event.Modifiers() == 0 && v.beginSlash() {
+			return nil
+		}
 		v.ctrlLastInput = time.Now()
 		v.ctrlHintReady = false
 		if v.paste != nil {

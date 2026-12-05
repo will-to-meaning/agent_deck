@@ -19,6 +19,8 @@ type savedPane struct {
 	Home    string          `json:"home"`
 	Project string          `json:"project"`
 	Session string          `json:"session,omitempty"`
+	Title   string          `json:"title,omitempty"`
+	Pinned  bool            `json:"pinned,omitempty"`
 }
 
 type workspaceSnapshot struct {
@@ -33,7 +35,7 @@ func (w *workspace) snapshot() workspaceSnapshot {
 	saved := workspaceSnapshot{Split: w.split, Overview: w.overview, Sidebar: w.sidebar}
 	for i, c := range w.tabs {
 		c.mu.Lock()
-		pane := savedPane{Agent: c.agentKind(), Home: c.home, Project: c.project, Session: c.sessionID}
+		pane := savedPane{Agent: c.agentKind(), Home: c.home, Project: c.project, Session: c.sessionID, Title: c.slashTitle, Pinned: c.slashPinned}
 		if c.used && c.threadID != "" {
 			pane.Session = c.threadID
 		}
@@ -154,6 +156,12 @@ func (v *workspaceView) advanceWorkspaceRestore(open func(core.SourceKind, strin
 		pane := plan.panes[state.next]
 		state.next++
 		open(pane.Agent, pane.Project, pane.Home, pane.session)
+		if w.active < len(w.tabs) {
+			c := w.tabs[w.active]
+			c.mu.Lock()
+			c.slashTitle, c.slashPinned = pane.Title, pane.Pinned
+			c.mu.Unlock()
+		}
 		v.focusSince = time.Now()
 		v.startPaneMotion()
 		return

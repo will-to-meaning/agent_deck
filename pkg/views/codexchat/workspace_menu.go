@@ -130,8 +130,9 @@ func (w *workspace) restart(index int) bool {
 		showToolCalls: old.showToolCalls, showTools: old.showTools,
 		chartCollapsed: old.chartCollapsed, chart: old.chart,
 		historyTimeline: old.historyTimeline,
-		autoApprove:     old.autoApprove,
-		items:           old.items, itemIndex: old.itemIndex, requests: make(map[string]string),
+		slashTitle:      old.slashTitle, slashPinned: old.slashPinned,
+		autoApprove: old.autoApprove,
+		items:       old.items, itemIndex: old.itemIndex, requests: make(map[string]string),
 		draft: old.draft, cursor: old.cursor, scroll: old.scroll, followups: old.followups,
 	}
 	if old.pendingModel != "" {

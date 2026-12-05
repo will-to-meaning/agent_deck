@@ -78,6 +78,7 @@ func (v *workspaceView) Render() error {
 	screen.Fill(' ', baseStyle)
 	screen.HideCursor()
 	defer screen.Show()
+	defer v.drawSlash(width, height)
 	defer v.renderRootFan(width, height)
 	if width < minPaneWidth || height < minPaneHeight+workspaceTop+1 {
 		if v.closingAll || v.restoring != nil {
@@ -365,7 +366,17 @@ func (v *workspaceView) renderTabs(width int, statuses []sessionStatus, now time
 		v.tabHits = append(v.tabHits, workspaceTabHit{pane: w.tabs[i], start: x, end: end})
 		status := statuses[i]
 		selected := i == focus
-		label := strconv.Itoa(i+1) + " " + filepath.Base(w.tabs[i].project)
+		c := w.tabs[i]
+		c.mu.Lock()
+		title, pinned := c.slashTitle, c.slashPinned
+		c.mu.Unlock()
+		if title == "" {
+			title = filepath.Base(c.project)
+		}
+		if pinned {
+			title = "• " + title
+		}
+		label := strconv.Itoa(i+1) + " " + title
 		labelStyle := baseStyle
 		if selected {
 			label = "▸ " + label

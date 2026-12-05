@@ -99,6 +99,12 @@ func (c *chat) claudeModeFlag() string {
 
 func (c *chat) codexTurnInput(input string, references ...messageReference) map[string]any {
 	params := c.codexInput(input, references...)
+	if c.reasoningEffort != nil {
+		params["effort"] = *c.reasoningEffort
+	}
+	if c.slashTier != "" {
+		params["serviceTier"] = c.slashTier
+	}
 	if c.modeOverride != "" && c.model != "" {
 		params["collaborationMode"] = map[string]any{
 			"mode": c.modeOverride,

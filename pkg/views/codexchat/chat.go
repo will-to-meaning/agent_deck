@@ -22,6 +22,7 @@ type item struct {
 	MessageID       string               `json:"-"`
 	Type            string               `json:"type"`
 	Text            string               `json:"text"`
+	Review          string               `json:"review"`
 	Command         string               `json:"command"`
 	Output          string               `json:"aggregatedOutput"`
 	Status          string               `json:"status"`
@@ -52,6 +53,14 @@ func (entry item) isToolCall() bool {
 }
 
 type chat struct {
+	slashTitle, slashTier                        string
+	slashPinned, slashSkillsQueried              bool
+	slashSkills                                  []string
+	slashModels                                  []slashModelCapability
+	slashRequestID, slashRequestName, slashValue string
+	slashCompleted                               *slashReply
+	slashTokens, slashContext                    int64
+
 	mu                  sync.Mutex
 	screen              tcell.Screen
 	server              *appServer
@@ -182,6 +191,18 @@ func (c *chat) response(msg rpcMessage) {
 	id := string(msg.ID)
 	method := c.requests[id]
 	delete(c.requests, id)
+	if id != "" && id == c.slashRequestID {
+		c.finishSlashResponse(method, msg)
+		if method != "model/list" || msg.Error != nil {
+			return
+		}
+	}
+	if method == "skills/list" {
+		if msg.Error == nil {
+			c.readSlashSkills(msg.Result)
+		}
+		return
+	}
 	if method == codexQuotaMethod {
 		c.quotaRequest = ""
 		if msg.Error == nil {
@@ -244,6 +265,7 @@ func (c *chat) response(msg rpcMessage) {
 			Model             string                  `json:"model"`
 			ModelProvider     string                  `json:"modelProvider"`
 			ReasoningEffort   *string                 `json:"reasoningEffort"`
+			ServiceTier       string                  `json:"serviceTier"`
 			CollaborationMode struct{ Mode workMode } `json:"collaborationMode"`
 		}
 		if json.Unmarshal(msg.Result, &result) != nil || result.Thread.ID == "" {
@@ -254,6 +276,7 @@ func (c *chat) response(msg rpcMessage) {
 		c.threadID, c.model = result.Thread.ID, result.Model
 		c.modelProvider = result.ModelProvider
 		c.reasoningEffort = result.ReasoningEffort
+		c.slashTier = result.ServiceTier
 		c.modeReported = result.CollaborationMode.Mode
 		c.used = method == "thread/resume"
 		if c.used && !c.keepItems {
@@ -266,9 +289,10 @@ func (c *chat) response(msg rpcMessage) {
 	case "thread/turns/list":
 		c.readCodexHistoryPage(msg.Result)
 	case "model/list":
-		var result struct{ Data []struct{ ID, Model string } }
+		var result struct{ Data []slashModelCapability }
 		if json.Unmarshal(msg.Result, &result) == nil {
 			c.models = nil
+			c.slashModels = result.Data
 			for _, option := range result.Data {
 				id := option.Model
 				if id == "" {
@@ -311,6 +335,10 @@ func (c *chat) receive(msg rpcMessage) {
 		Turn       turn            `json:"turn"`
 		RequestID  json.RawMessage `json:"requestId"`
 		TokenUsage struct {
+			ModelContextWindow int64 `json:"modelContextWindow"`
+			Last               struct {
+				Total int64 `json:"totalTokens"`
+			} `json:"last"`
 			Total struct {
 				Input  int64 `json:"inputTokens"`
 				Output int64 `json:"outputTokens"`
@@ -322,6 +350,7 @@ func (c *chat) receive(msg rpcMessage) {
 	}
 	switch msg.Method {
 	case "thread/tokenUsage/updated":
+		c.slashContext, c.slashTokens = params.TokenUsage.ModelContextWindow, params.TokenUsage.Last.Total
 		total := params.TokenUsage.Total
 		c.chart.record(core.CodexTokenSample{At: time.Now(), Input: total.Input, Output: total.Output})
 	case "item/started", "item/completed":
@@ -390,6 +419,9 @@ func (c *chat) receive(msg rpcMessage) {
 }
 
 func (c *chat) saveItem(entry item) {
+	if entry.Type == "exitedReviewMode" && entry.Review != "" {
+		entry.Type, entry.Text = "agentMessage", entry.Review
+	}
 	switch entry.Type {
 	case "userMessage", "agentMessage", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageGeneration":
 	default:
