@@ -38,15 +38,20 @@ func draftOffset(rows []draftHitRow, point transcriptPoint, inclusive bool) int 
 	return row.start + len(row.ends)
 }
 
+func (s transcriptSelection) draftRange(rows []draftHitRow) draftLine {
+	first, last := s.limits()
+	return draftLine{draftOffset(rows, first, false), draftOffset(rows, last, true)}
+}
+
 func (v *workspaceView) visitDraftSelection(highlight func(x, y int, glyph rune)) string {
 	s := v.selection
 	for _, hit := range v.paneHits {
 		if hit.pane != s.pane || len(hit.draftRows) == 0 {
 			continue
 		}
-		first, last := s.limits()
 		rows := hit.draftRows
-		start, end := draftOffset(rows, first, false), draftOffset(rows, last, true)
+		selection := s.draftRange(rows)
+		start, end := selection.start, selection.end
 		if start >= end {
 			return ""
 		}
