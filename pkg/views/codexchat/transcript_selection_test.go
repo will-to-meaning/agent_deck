@@ -55,6 +55,10 @@ func TestWorkspaceSelectsPartialTextWithoutBubbleBorders(t *testing.T) {
 	} else if fg, _, _ := style.Decompose(); fg != inkColor(readyBlue) {
 		t.Fatal("the context menu frame should be blue")
 	}
+	copyToDraft := menu.items[2]
+	if menu.actionAt(copyToDraft.x, copyToDraft.y) != transcriptCopyToDraft || v.selection.text != want {
+		t.Fatal("copy and paste must be available for the original partial selection")
+	}
 	x, y := menu.items[0].x, b.y+1
 	_, _, labelStyle, _ := screen.GetContent(x, y)
 	_, bg, _ := labelStyle.Decompose()
@@ -71,7 +75,7 @@ func TestWorkspaceSelectsPartialTextWithoutBubbleBorders(t *testing.T) {
 	}
 }
 
-func TestRightClickDraftOffersCopyAndPaste(t *testing.T) {
+func TestRightClickDraftOffersEditingActions(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
 		t.Fatal(err)
@@ -93,8 +97,15 @@ func TestRightClickDraftOffersCopyAndPaste(t *testing.T) {
 		}
 	}
 	menu := v.selection.menu()
-	if v.tabMenu != nil || menu.items[0].action != transcriptCopy || !menu.items[0].enabled ||
-		menu.items[1].action != transcriptPaste || !menu.items[1].enabled || v.selection.text != "first\nlast" {
+	if v.tabMenu != nil || len(menu.items) != 4 || v.selection.text != "first\nlast" {
+		t.Fatalf("expected the whole draft and four editing actions, got %+v", menu)
+	}
+	for i, want := range []transcriptAction{transcriptCopy, transcriptPaste, transcriptCut, transcriptClear} {
+		if item := menu.items[i]; menu.actionAt(item.x, item.y) != want {
+			t.Fatalf("action %d should be available, got %+v", want, item)
+		}
+	}
+	if menu.bounds.height != 9 || !strings.HasPrefix(menu.borderRows()[6], "├") {
 		t.Fatalf("right-clicking blank input padding should open the draft menu, got %+v", menu)
 	}
 	paste := menu.items[1]
@@ -102,14 +113,30 @@ func TestRightClickDraftOffersCopyAndPaste(t *testing.T) {
 	if action := v.handleTranscriptMouse(tcell.NewEventMouse(paste.x, paste.y, tcell.ButtonNone, 0)); action != transcriptPaste {
 		t.Fatal("clicking the Paste row should dispatch the paste action")
 	}
-	// Use the terminal clipboard event to verify insertion without changing the system clipboard.
-	v.clipboardPaste = v.pasteDestination()
+	// Simulate the terminal's reply without modifying the system clipboard.
+	pasteTarget := v.pasteDestination()
+	pasteTarget.edit = v.selection.draftEdit
+	v.clipboardPaste = pasteTarget
 	v.clipboardDeadline = time.Now().Add(time.Second)
 	if err := v.HandleEvent(tcell.NewEventClipboard([]byte("粘贴\r\n"))); err != nil {
 		t.Fatal(err)
 	}
-	if string(active.draft) != "first\n粘贴\nlast" || active.cursor != 9 || string(inactive.draft) != "other" {
-		t.Fatalf("paste should insert at the active draft's cursor, got %q at %d", string(active.draft), active.cursor)
+	if string(active.draft) != "粘贴\n" || active.cursor != 3 || string(inactive.draft) != "other" {
+		t.Fatalf("paste should replace the active draft, got %q at %d", string(active.draft), active.cursor)
+	}
+	if err := v.Render(); err != nil {
+		t.Fatal(err)
+	}
+	b = v.paneHits[0].draft
+	for _, buttons := range []tcell.ButtonMask{tcell.ButtonSecondary, tcell.ButtonNone} {
+		if err := v.HandleEvent(tcell.NewEventMouse(b.x, b.y, buttons, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clear := v.selection.menu().items[3]
+	clickWorkspace(t, v, clear.x, clear.y)
+	if len(active.draft) != 0 || active.cursor != 0 || string(inactive.draft) != "other" {
+		t.Fatal("clear should empty only the active draft and reset its cursor")
 	}
 }
 
@@ -157,6 +184,21 @@ func TestDraftDragCopiesOnlyTheSelectedSourceText(t *testing.T) {
 	if menu.items[0].action != transcriptCopy || !menu.items[0].enabled || v.selection.text != selected || string(c.draft) != draft {
 		t.Fatalf("the draft menu's Copy should use the selection and leave the draft intact, got %q", v.selection.text)
 	}
+
+	edit := v.selection.draftEdit
+	paste := &draftPaste{target: c, edit: edit}
+	paste.insert("")
+	if string(c.draft) != draft {
+		t.Fatal("an empty clipboard must preserve the selected text")
+	}
+	paste.insert("新")
+	if got := string(c.draft); got != "a新ond line" || c.cursor != 2 {
+		t.Fatalf("paste should replace just the selected range, got %q at %d", got, c.cursor)
+	}
+	paste.insert("stale")
+	if got := string(c.draft); got != "a新ond line" {
+		t.Fatalf("a delayed paste must preserve a newer draft, got %q", got)
+	}
 }
 
 func TestRightClickBubblePaddingAttachesMessageIDWithoutChangingDraft(t *testing.T) {
@@ -184,12 +226,13 @@ func TestRightClickBubblePaddingAttachesMessageIDWithoutChangingDraft(t *testing
 		}
 	}
 	menu := v.selection.menu()
-	if v.selection.text != body || menu.bounds.width == 0 || menu.items[0].y+2 != menu.items[1].y ||
+	if v.selection.text != body || menu.bounds.width == 0 || len(menu.items) != 3 ||
+		menu.actionAt(menu.items[2].x, menu.items[2].y) != transcriptCopyToDraft || menu.items[0].y+2 != menu.items[1].y ||
 		menu.actionAt(menu.items[0].x, menu.items[0].y+1) != transcriptNoAction {
 		t.Fatalf("right click should use the full message and stack menu items, got %q", v.selection.text)
 	}
 	f := v.transcriptFlight
-	if !f.active(f.started) || !f.assembling || len(f.parts) != 7 || f.duration != time.Second {
+	if !f.active(f.started) || !f.assembling || len(f.parts) != 9 || f.duration != time.Second {
 		t.Fatal("opening the menu should assemble its text and frame")
 	}
 	width, height := screen.Size()

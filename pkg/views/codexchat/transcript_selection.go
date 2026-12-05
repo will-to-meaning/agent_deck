@@ -34,6 +34,9 @@ const (
 	transcriptCopy
 	transcriptFollowUp
 	transcriptPaste
+	transcriptCut
+	transcriptClear
+	transcriptCopyToDraft
 )
 
 type transcriptSelection struct {
@@ -47,7 +50,7 @@ type transcriptSelection struct {
 	glyphs        []transcriptGlyph
 	pressed       transcriptAction
 	draft         bool
-	draftMenu     bool
+	draftEdit     *draftEdit
 }
 
 func (s transcriptSelection) limits() (transcriptPoint, transcriptPoint) {
@@ -67,23 +70,38 @@ type transcriptMenuItem struct {
 
 type transcriptMenu struct {
 	bounds paneBounds
-	items  [2]transcriptMenuItem
+	items  []transcriptMenuItem
 }
 
 func (s transcriptSelection) menu() transcriptMenu {
-	const height = 5
 	p := s.bounds
 	hasReference := s.message != nil && s.message.id != ""
-	if s.held || s.draft && !s.draftMenu || s.text == "" && !hasReference && !s.draft {
+	hasText := s.text != ""
+	if s.held || s.draft && s.draftEdit == nil || !s.draft && !hasText && !hasReference {
 		return transcriptMenu{}
 	}
-	copyLabel := local("Copy", "复制")
-	second := transcriptMenuItem{action: transcriptFollowUp, label: local("Follow up", "追问"), enabled: hasReference}
-	if s.draft {
-		copyLabel = local("Copy", "拷贝")
-		second = transcriptMenuItem{action: transcriptPaste, label: local("Paste", "粘贴"), enabled: true}
+	items := []transcriptMenuItem{
+		{action: transcriptCopy, label: local("Copy", "复制"), enabled: hasText},
+		{action: transcriptFollowUp, label: local("Follow up", "追问"), enabled: hasReference},
+		{action: transcriptCopyToDraft, label: local("Copy and paste into input", "复制并粘贴到发送框"), enabled: hasText},
 	}
-	width := 4 + max(textwidth.StringWidth(copyLabel), textwidth.StringWidth(second.label))
+	if s.draft {
+		items = []transcriptMenuItem{
+			{action: transcriptCopy, label: local("Copy", "拷贝"), enabled: hasText},
+			{action: transcriptPaste, label: local("Paste", "粘贴"), enabled: true},
+			{action: transcriptCut, label: local("Cut", "剪切"), enabled: hasText},
+			{action: transcriptClear, label: local("Clear", "清空"), enabled: hasText},
+		}
+	}
+	stride := 2
+	height := 2*len(items) + 1
+	if p.height < height {
+		stride, height = 1, len(items)+2
+	}
+	width := 0
+	for _, item := range items {
+		width = max(width, 4+textwidth.StringWidth(item.label))
+	}
 	if p.width < width || p.height < height {
 		return transcriptMenu{}
 	}
@@ -93,14 +111,10 @@ func (s transcriptSelection) menu() transcriptMenu {
 		y = s.menuAt.y - height
 	}
 	y = min(max(y, p.y), p.y+p.height-height)
-	second.x, second.y = x+2, y+3
-	return transcriptMenu{
-		bounds: paneBounds{x: x, y: y, width: width, height: height},
-		items: [2]transcriptMenuItem{
-			{action: transcriptCopy, label: copyLabel, x: x + 2, y: y + 1, enabled: s.text != ""},
-			second,
-		},
+	for i := range items {
+		items[i].x, items[i].y = x+2, y+1+stride*i
 	}
+	return transcriptMenu{bounds: paneBounds{x: x, y: y, width: width, height: height}, items: items}
 }
 
 func (m transcriptMenu) contains(x, y int) bool {
@@ -119,10 +133,18 @@ func (m transcriptMenu) actionAt(x, y int) transcriptAction {
 	return transcriptNoAction
 }
 
-func (m transcriptMenu) borderRows() [5]string {
+func (m transcriptMenu) borderRows() []string {
 	line := strings.Repeat("─", m.bounds.width-2)
 	sides := "│" + strings.Repeat(" ", m.bounds.width-2) + "│"
-	return [5]string{"┌" + line + "┐", sides, "├" + line + "┤", sides, "└" + line + "┘"}
+	rows := make([]string, m.bounds.height)
+	rows[0], rows[len(rows)-1] = "┌"+line+"┐", "└"+line+"┘"
+	for i := 1; i < len(rows)-1; i++ {
+		rows[i] = "├" + line + "┤"
+	}
+	for _, item := range m.items {
+		rows[item.y-m.bounds.y] = sides
+	}
+	return rows
 }
 
 func (v *workspaceView) renderTranscriptMenu(now time.Time) {
@@ -261,7 +283,7 @@ func (v *workspaceView) openTranscriptMenuAt(point transcriptPoint) {
 		return
 	}
 	start, end := s.limits()
-	if s.pane != row.pane || !s.dragged || s.text == "" || point.before(start) || end.before(point) {
+	if s.draft || s.pane != row.pane || !s.dragged || s.text == "" || point.before(start) || end.before(point) {
 		*s = transcriptSelection{pane: row.pane, bounds: row.bounds, text: row.message.text, message: row.message}
 		s.glyphs = v.transcriptCopyGlyphs()
 	} else {
@@ -281,25 +303,41 @@ func (v *workspaceView) runTranscriptAction(action transcriptAction, x, y int) {
 		}
 	case transcriptFollowUp:
 		v.quoteTranscriptSelection()
-	case transcriptPaste:
-		pane := v.selection.pane
-		v.clearMouseSelection()
-		if paste := v.pasteDestination(); paste.target == pane && paste.target != nil && paste.formID == "" {
-			v.pasteFromClipboard(paste)
+	case transcriptCopyToDraft:
+		pane, text := v.selection.pane, v.selection.text
+		if v.paneFocused(pane) && v.copyTranscriptSelection() {
+			v.clearMouseSelection()
+			(&draftPaste{target: pane}).insert(text)
+			v.message = local("Copied into the input.", "已复制并粘贴到发送框。")
 		}
+	case transcriptCut, transcriptClear, transcriptPaste:
+		v.runDraftMenuAction(action)
 	}
 }
 
 func (v *workspaceView) openDraftMenuAt(point transcriptPoint, hit workspacePaneHit) {
 	s := v.selection
 	v.clearMouseSelection()
-	if !s.draft || s.pane != hit.pane || !s.dragged || s.text == "" {
-		hit.pane.mu.Lock()
-		text := string(hit.pane.draft)
-		hit.pane.mu.Unlock()
-		s = transcriptSelection{pane: hit.pane, bounds: hit.paneBounds, text: text, draft: true}
+	hit.pane.mu.Lock()
+	draft := hit.pane.draft
+	edit := &draftEdit{draftLine: draftLine{0, len(draft)}, original: string(draft)}
+	if s.draft && s.pane == hit.pane && s.dragged && s.text != "" && len(hit.draftRows) > 0 {
+		selection := s.draftRange(hit.draftRows)
+		if selection.start < selection.end && selection.end <= len(draft) && string(draft[selection.start:selection.end]) == s.text {
+			edit.draftLine = selection
+		} else {
+			s.dragged = false
+		}
+	} else {
+		s.dragged = false
 	}
-	s.menuAt, s.pressed, s.draftMenu = point, transcriptNoAction, true
+	text := string(draft[edit.start:edit.end])
+	hit.pane.mu.Unlock()
+	if !s.dragged {
+		s = transcriptSelection{pane: hit.pane, bounds: hit.paneBounds, draft: true}
+	}
+	s.text, s.draftEdit = text, edit
+	s.menuAt, s.pressed = point, transcriptNoAction
 	v.selection = s
 	v.selection.glyphs = v.transcriptCopyGlyphs()
 	v.startTranscriptMenuAssembly()

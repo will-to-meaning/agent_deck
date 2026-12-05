@@ -80,10 +80,46 @@ func displayDraft(text []rune) string {
 	return cleanLine(strings.ReplaceAll(string(text), "\t", "    "))
 }
 
+type draftEdit struct {
+	draftLine
+	original string
+}
+
+func (e *draftEdit) replace(c *chat, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || len(c.prompts) != 0 || string(c.draft) != e.original {
+		return
+	}
+	insert := []rune(text)
+	c.draft = slices.Replace(c.draft, e.start, e.end, insert...)
+	c.cursor = e.start + len(insert)
+	c.draftTransfer = nil
+}
+
 type draftPaste struct {
 	target *chat
 	formID string
 	text   []rune
+	edit   *draftEdit
+}
+
+func (v *workspaceView) runDraftMenuAction(action transcriptAction) {
+	s := v.selection
+	paste := v.pasteDestination()
+	if s.draftEdit == nil || paste.target != s.pane || paste.formID != "" {
+		return
+	}
+	if action == transcriptCut && !v.copyTranscriptSelection() {
+		return
+	}
+	v.clearMouseSelection()
+	if action == transcriptPaste {
+		paste.edit = s.draftEdit
+		v.pasteFromClipboard(paste)
+	} else {
+		s.draftEdit.replace(s.pane, "")
+	}
 }
 
 func (p *draftPaste) handleKey(event *tcell.EventKey) {
@@ -164,6 +200,10 @@ func (p *draftPaste) insert(text string) {
 		return
 	}
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	if p.edit != nil {
+		p.edit.replace(p.target, text)
+		return
+	}
 	p.target.mu.Lock()
 	defer p.target.mu.Unlock()
 	if p.target.closed {

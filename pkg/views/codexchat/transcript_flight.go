@@ -63,19 +63,28 @@ func (v *workspaceView) startTranscriptMenuAssembly() {
 		})
 	}
 	b, rows := menu.bounds, menu.borderRows()
-	rail := []string{"│", "", "│"}
+	rail := make([]string, b.height-2)
+	for _, item := range menu.items {
+		rail[item.y-b.y-1] = "│"
+	}
+	last := len(rows) - 1
 	addPart([]string{rows[0]}, b.x, b.y, readyBlue, 0, 530*time.Millisecond, true)
 	addPart(rail, b.x, b.y+1, readyBlue, 95*time.Millisecond, 665*time.Millisecond, true)
 	addPart(rail, b.x+b.width-1, b.y+1, readyBlue, 130*time.Millisecond, 730*time.Millisecond, true)
-	addPart([]string{rows[4]}, b.x, b.y+4, readyBlue, 200*time.Millisecond, 800*time.Millisecond, true)
-	addPart([]string{rows[2]}, b.x, b.y+2, readyBlue, 260*time.Millisecond, 875*time.Millisecond, true)
+	addPart([]string{rows[last]}, b.x, b.y+last, readyBlue, 200*time.Millisecond, 800*time.Millisecond, true)
+	for i, row := range rows[1:last] {
+		if rail[i] == "" {
+			arrival := time.Duration(820+8*i) * time.Millisecond
+			addPart([]string{row}, b.x, b.y+1+i, readyBlue, 260*time.Millisecond, arrival, true)
+		}
+	}
 	for i, item := range menu.items {
 		color := ink.Text
 		if !item.enabled {
 			color = ink.Muted
 		}
 		delay := time.Duration(310+60*i) * time.Millisecond
-		arrival := transcriptMenuDuration - time.Duration(1-i)*65*time.Millisecond
+		arrival := transcriptMenuDuration - time.Duration(len(menu.items)-1-i)*40*time.Millisecond
 		addPart([]string{item.label}, item.x, item.y, color, delay, arrival, false)
 	}
 	f.assemble(width, height)
