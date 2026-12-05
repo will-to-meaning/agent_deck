@@ -3,6 +3,7 @@ package codexchat
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,14 @@ import (
 	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/i18n"
 )
+
+func TestChatBubbleWidthPercentages(t *testing.T) {
+	for _, percent := range []int{50, 60, 70, 80, 90, 100} {
+		if got := chatBubbleWidth(200, strconv.Itoa(percent)); got != 2*percent {
+			t.Errorf("%d%% of 200 columns = %d, want %d", percent, got, 2*percent)
+		}
+	}
+}
 
 func TestChatAppearancePreviewsCancelsAndPersists(t *testing.T) {
 	home := t.TempDir()
@@ -37,8 +46,8 @@ func TestChatAppearancePreviewsCancelsAndPersists(t *testing.T) {
 	v.openMenu(menuRoot, rootChatAppearance)
 	key(tcell.KeyEnter)
 	key(tcell.KeyEnter)
-	key(tcell.KeyPgDn) // Four width choices, so +5 advances to 60%.
-	if v.menu.kind != menuChatChoice || v.displayedChatAppearance()["width"] != "60" ||
+	key(tcell.KeyPgDn) // From the default, five choices down selects 90%.
+	if v.menu.kind != menuChatChoice || v.displayedChatAppearance()["width"] != "90" ||
 		config.GetDisplay().WorkspaceChat["width"] != "" {
 		t.Fatal("moving to a width candidate should preview it without saving")
 	}
@@ -53,8 +62,8 @@ func TestChatAppearancePreviewsCancelsAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.menu.kind != menuChatAppearance || v.displayedChatAppearance()["width"] != "60" ||
-		reloaded.GetDisplay().WorkspaceChat["width"] != "60" {
+	if v.menu.kind != menuChatAppearance || v.displayedChatAppearance()["width"] != "90" ||
+		reloaded.GetDisplay().WorkspaceChat["width"] != "90" {
 		t.Fatal("confirming the candidate should persist it and return to Chat appearance")
 	}
 }

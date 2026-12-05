@@ -1,6 +1,7 @@
 package codexchat
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -48,5 +49,56 @@ func TestBottomPaneMenuUsesItsConnectorForNavigation(t *testing.T) {
 	press(tcell.KeyUp)
 	if v.menu.kind != menuNone {
 		t.Fatal("up should close the downward-opening root menu")
+	}
+}
+
+func TestNestedFanColumnsKeepLabelsAndConnectorsSeparate(t *testing.T) {
+	for _, width := range []int{32, 80, 160} {
+		for _, direction := range []visual.FanDirection{visual.FanLeft, visual.FanRight} {
+			levels := []fanLevel{
+				{rows: []menuRow{{label: "Long unselected root option"}, {label: "聊天表现"}}, layout: visual.FanLayout{Direction: direction}},
+				{rows: []menuRow{{label: "气泡宽度"}, {label: "Another long option"}}},
+				{rows: []menuRow{{label: "50%"}, {label: "100%"}}},
+			}
+			rootX := 1
+			if direction == visual.FanLeft {
+				rootX = width - 9
+			}
+			root := &levels[0].layout
+			for j := range levels[0].rows {
+				root.Options = append(root.Options, visual.FanOption{FanPosition: visual.FanPosition{Index: j, X: rootX, Y: j + 2}, Width: 8})
+			}
+			root.Anchor = visual.FanRect{X: rootX, Y: 3, Width: 8, Height: 1}
+			before := *root
+			layoutFanColumns(visual.FanRect{Width: width, Height: 12}, levels, []int{1, 0, 1})
+			if !reflect.DeepEqual(before, levels[0].layout) {
+				t.Fatal("opening a child moved the root menu")
+			}
+			seen := map[visual.FanPoint]bool{}
+			for _, level := range levels {
+				if len(level.layout.Options) != len(level.rows) {
+					t.Fatal("lost parent menu options")
+				}
+				for _, opt := range level.layout.Options {
+					for x := opt.X; x < opt.X+opt.Width; x++ {
+						point := visual.FanPoint{X: x, Y: opt.Y}
+						if seen[point] || x < 0 || x >= width {
+							t.Fatalf("overlapping or clipped menu at %v", point)
+						}
+						seen[point] = true
+					}
+				}
+			}
+			for _, level := range levels[1:] {
+				if len(level.layout.Connector) == 0 {
+					t.Fatal("missing submenu connector")
+				}
+				for _, cell := range level.layout.Connector {
+					if seen[cell.FanPoint] {
+						t.Fatalf("connector crosses label at %v", cell)
+					}
+				}
+			}
+		}
 	}
 }

@@ -868,11 +868,11 @@ func TestWorkspaceShowsToolSummariesAndDetailsOnlyInTheFocusedWindow(t *testing.
 	openDetails()
 	key(tcell.KeyPgDn)
 	key(tcell.KeyEnter)
+	key(tcell.KeyF1) // Inspect the transcript after dismissing the cascading menu.
 	if output := render(); left.showToolCalls || !right.showToolCalls || right.showTools ||
 		!strings.Contains(output, command) || strings.Contains(output, result) {
 		t.Fatal("F1 should show just the focused pane's tool summaries")
 	}
-	key(tcell.KeyF1)
 	key(tcell.KeyF2)
 	if output := render(); left.showTools || !right.showTools || right.scroll == 0 || !strings.Contains(output, result) {
 		t.Fatal("F2 did not show the earlier output in the focused pane")

@@ -131,7 +131,7 @@ func (c *chat) transcriptRows(entry item, width int) []transcriptRow {
 	}
 	own := entry.Type == "userMessage"
 	prefs := c.chatAppearance()
-	bubbleWidth := chatBubbleWidth(width, own, prefs["width"])
+	bubbleWidth := chatBubbleWidth(width, prefs["width"])
 	textKey, borderKey := "agentText", "agentBorder"
 	borderColor := inkColor(ink.Accent)
 	if own {

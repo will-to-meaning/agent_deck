@@ -65,7 +65,7 @@ var chatColors = []chatChoice{
 
 var chatSettings = []chatSetting{
 	{"width", "Bubble width", "气泡宽度", []chatChoice{
-		{"", "Deck default", "Deck 默认", 0}, {"60", "60%", "60%", 0}, {"70", "70%", "70%", 0}, {"80", "80%", "80%", 0},
+		{"", "Deck default", "Deck 默认", 0}, {"50", "50%", "50%", 0}, {"60", "60%", "60%", 0}, {"70", "70%", "70%", 0}, {"80", "80%", "80%", 0}, {"90", "90%", "90%", 0}, {"100", "100%", "100%", 0},
 	}},
 	{"density", "Message density", "消息疏密", []chatChoice{
 		{"", "Compact", "紧凑", 0}, {"comfortable", "Comfortable", "舒展", 0},
@@ -124,15 +124,12 @@ func chatColor(id string, fallback tcell.Color) tcell.Color {
 	return inkColor(chatColors[index+1].color)
 }
 
-func chatBubbleWidth(width int, own bool, setting string) int {
+func chatBubbleWidth(width int, setting string) int {
 	switch setting {
-	case "60", "70", "80":
+	case "50", "60", "70", "80", "90", "100":
 		percent, _ := strconv.Atoi(setting)
 		return max(12, width*percent/100)
 	default:
-		if own {
-			return max(12, width*4/5)
-		}
 		return width - 2
 	}
 }
