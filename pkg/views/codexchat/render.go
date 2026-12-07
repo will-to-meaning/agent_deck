@@ -56,7 +56,7 @@ func (c *chat) render() {
 	inputTop := height - 2 - draft.rows
 	transcriptBottom := inputTop - 1
 	if len(c.draftReferences) > 0 {
-		transcriptBottom--
+		transcriptBottom -= c.thinkingRows()
 	}
 	slashRows := 0
 	if slash != nil {
@@ -200,12 +200,39 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		width -= history.slidingWidth(pane, open, columns)
 	}
 	_, _, transfer, transferFrame := c.renderingDraft()
-	thinking := c.showThinking() && transfer == nil
+	now := time.Now()
+	animated := pane != nil && !pane.transcriptFrameAt.IsZero()
+	if animated {
+		now = pane.transcriptFrameAt
+	}
+	fade := 0.0
+	usage := c.liveUsage
+	if exit := c.usageExit; exit != nil {
+		usage = exit
+		if animated && len(c.codexPlayback) > 0 {
+			c.exitAt = now
+		} else if animated {
+			fade = min(1, max(0, float64(now.Sub(c.exitAt))/float64(480*time.Millisecond)))
+		} else {
+			fade = 1
+		}
+		if fade >= 1 {
+			c.usageExit = nil
+			usage = nil
+		} else if pane != nil {
+			pane.usageAnimating = true
+		}
+	}
+	var fields []usageField
+	thinking := (c.working || c.usageExit != nil) && len(c.prompts) == 0 && transfer == nil
 	if c.reservesThinkingLine() {
-		bottom--
-		paintRow(c.screen, 2, bottom, width-4, baseStyle)
+		rows := min(c.thinkingRows(), bottom-top)
+		bottom -= rows
+		for y := bottom; y < bottom+rows; y++ {
+			paintRow(c.screen, 2, y, width-4, baseStyle)
+		}
 		if thinking && c.scroll == 0 {
-			c.drawThinking(2, bottom, width-4, pane)
+			fields = c.drawThinking(2, bottom+rows-1, width-4, rows, pane, usage, fade)
 		}
 	}
 	visible := bottom - top
@@ -226,6 +253,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		reveals     []messageReveal
 		sending     bool
 		draftOffset int
+		receipt     bool
 		spacer      bool
 		position    transcriptPosition
 	}
@@ -263,6 +291,26 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		}
 		lines := c.transcriptRows(entry, width-4)
 		message := newTranscriptMessage(entry, lines)
+		bodyLines := len(lines)
+		closing := false
+		if entry.Type == "userMessage" && appearance["usage"] != "hide" {
+			c.loadUsage()
+			id := entry.MessageID
+			if id == "" {
+				id = entry.ID
+			}
+			u, ok := c.usageHistory[id]
+			if !ok {
+				u, ok = c.usageHistory[entry.ID]
+			}
+			if ok {
+				closing = c.usageExit != nil && c.usageExit.Question == u.Question
+				for _, text := range wrap(u.label(u.Ended), max(1, width-4)) {
+					lines = append(lines, transcriptRow{x: max(0, width-4-textwidth.StringWidth(text)), text: text, style: chartDim})
+				}
+			}
+		}
+
 		sending, draftOffset := false, 0
 		if transfer != nil && transfer.itemID != "" && transfer.itemID == entry.ID {
 			_, text, _ := c.formatItem(entry, width-4)
@@ -274,7 +322,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		}
 		itemStart := len(rows)
 		for j := len(lines) - 1; j >= 0; j-- {
-			rows = append(rows, renderedRow{transcriptRow: lines[j], message: message, reveals: reveals,
+			rows = append(rows, renderedRow{receipt: closing && j >= bodyLines, transcriptRow: lines[j], message: message, reveals: reveals,
 				sending: sending, draftOffset: draftOffset, position: transcriptPosition{item: i + 1, id: entry.ID}})
 		}
 		showTime, newDay := transcriptTimeGroup(c.items[:i], entry)
@@ -319,6 +367,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 			}
 		}
 	}
+	targets := map[string]transcriptPoint{}
 	for i := end - 1; i >= c.scroll; i-- {
 		row := rows[i]
 		if row.spacer || row.message == nil && i == c.scroll {
@@ -336,6 +385,19 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 			}
 		}
 		x := 2 + row.x
+		if row.receipt {
+			for _, f := range fields {
+				idx := strings.Index(row.text, f.final)
+				if idx >= 0 {
+					offset := 0
+					if f.text != f.final && strings.HasSuffix(f.final, " "+f.text) {
+						offset = len(f.final) - len(f.text)
+					}
+					targets[f.final] = transcriptPoint{x + textwidth.StringWidth(row.text[:idx]) + offset, y}
+				}
+			}
+			continue
+		}
 		if row.sending && row.source != "" {
 			c.drawDraftTransfer(x, y, width-x-2, row.source, row.textOffset-row.draftOffset, row.style, transfer, transferFrame, false)
 		} else if len(row.reveals) > 0 && row.source != "" {
@@ -345,6 +407,24 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		}
 		if row.message != nil && pane != nil && pane.addTranscriptRow != nil && pane.contains(x, y) {
 			pane.addTranscriptRow(pane.x+x, pane.y+y, row.transcriptRow, row.message)
+		}
+	}
+	if fade > 0 && appearance["usage"] != "hide" && c.scroll == 0 {
+		for _, f := range fields {
+			dest, ok := targets[f.final]
+			if !ok {
+				dest = transcriptPoint{f.x, top}
+			}
+			point := transcriptParticle{origin: transcriptPoint{f.x, f.y}, target: dest}.position(fade)
+			text := f.text
+			if fade > .8 && !strings.Contains(f.final, " ") {
+				text = f.final
+			}
+			style := chartDim
+			if !ok {
+				style = fadeTextStyle(style, 1-fade)
+			}
+			c.draw(point.x, point.y, width-point.x-2, text, style)
 		}
 	}
 	if pane != nil && width < fullWidth {

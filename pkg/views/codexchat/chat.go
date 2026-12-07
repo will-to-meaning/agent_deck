@@ -53,6 +53,9 @@ func (entry item) isToolCall() bool {
 }
 
 type chat struct {
+	liveUsage                                    *questionUsage
+	usageHistory                                 map[string]questionUsage
+	usagePath                                    string
 	slashTitle, slashTier                        string
 	slashPinned, slashSkillsQueried              bool
 	slashSkills                                  []slashSkill
@@ -104,6 +107,10 @@ type chat struct {
 	chartSweep          tokenChartSweep
 	historyTimeline     transcriptTimeline
 	chart               tokenHistory
+	usageExit           *questionUsage
+	exitAt              time.Time
+	retrying            bool
+	thinkingDots        tokenDotMeter
 	tokenDots           tokenDotMeter
 	items               []item
 	itemIndex           map[string]int
@@ -170,6 +177,7 @@ func local(en, zh string) string {
 func (c *chat) send(message map[string]any) bool {
 	if err := c.server.writer.Encode(message); err != nil {
 		c.finishCodexPlayback(time.Now())
+		c.finishUsage()
 		c.notice, c.ready, c.working = err.Error(), false, false
 		c.connecting = false
 		c.interruptPending = false
@@ -234,6 +242,7 @@ func (c *chat) response(msg rpcMessage) {
 			c.finishCodexHistory()
 			c.ready, c.connecting = true, false
 		case "turn/start":
+			c.finishUsage()
 			c.working, c.interruptPending = false, false
 			c.draftTransfer = nil
 			c.lastTurnStatus = "failed"
@@ -328,6 +337,8 @@ func (c *chat) receive(msg rpcMessage) {
 		return
 	}
 	var params struct {
+		TurnID     string          `json:"turnId"`
+		WillRetry  bool            `json:"willRetry"`
 		ThreadID   string          `json:"threadId"`
 		ItemID     string          `json:"itemId"`
 		Delta      string          `json:"delta"`
@@ -337,7 +348,9 @@ func (c *chat) receive(msg rpcMessage) {
 		TokenUsage struct {
 			ModelContextWindow int64 `json:"modelContextWindow"`
 			Last               struct {
-				Total int64 `json:"totalTokens"`
+				Total  int64 `json:"totalTokens"`
+				Input  int64 `json:"inputTokens"`
+				Output int64 `json:"outputTokens"`
 			} `json:"last"`
 			Total struct {
 				Input  int64 `json:"inputTokens"`
@@ -349,11 +362,31 @@ func (c *chat) receive(msg rpcMessage) {
 		return
 	}
 	switch msg.Method {
+	case "error":
+		if params.WillRetry && c.liveUsage != nil && (params.TurnID == "" || params.TurnID == c.turnID) {
+			c.liveUsage.Retries++
+			c.retrying = true
+		}
+	case "model/rerouted":
+		var route struct{ ToModel string }
+		if u := c.liveUsage; u != nil && params.TurnID == c.turnID && json.Unmarshal(msg.Params, &route) == nil && route.ToModel != "" {
+			u.Model = route.ToModel
+		}
 	case "thread/tokenUsage/updated":
 		c.slashContext, c.slashTokens = params.TokenUsage.ModelContextWindow, params.TokenUsage.Last.Total
 		total := params.TokenUsage.Total
+		if u := c.liveUsage; u != nil && (params.TurnID == "" || params.TurnID == c.turnID) {
+			if !u.Reported && params.TokenUsage.Last.Total > 0 {
+				u.baseInput = total.Input - params.TokenUsage.Last.Input
+				u.baseOutput = total.Output - params.TokenUsage.Last.Output
+			}
+			u.Input = max(0, total.Input-u.baseInput)
+			u.Output = max(0, total.Output-u.baseOutput)
+			u.Reported = true
+		}
 		c.chart.record(core.CodexTokenSample{At: time.Now(), Input: total.Input, Output: total.Output})
 	case "item/started", "item/completed":
+		c.retrying = false
 		c.lastActivity = time.Now()
 		if _, known := c.itemIndex[params.Item.ID]; !known {
 			params.Item.at = c.lastActivity
@@ -372,11 +405,15 @@ func (c *chat) receive(msg rpcMessage) {
 		default:
 			c.codexResponding = false
 		}
+		if u := c.liveUsage; u != nil && u.Question == "" && params.Item.Type == "userMessage" {
+			u.Question = params.Item.ID
+		}
 		c.saveItem(params.Item)
 		if msg.Method == "item/completed" && params.Item.Delivery == "async" {
 			c.queueCodexAsyncQuestions(params.Item)
 		}
 	case "item/agentMessage/delta", "item/commandExecution/outputDelta":
+		c.retrying = false
 		c.lastActivity = time.Now()
 		if index, ok := c.itemIndex[params.ItemID]; ok {
 			if msg.Method == "item/agentMessage/delta" {
@@ -395,6 +432,7 @@ func (c *chat) receive(msg rpcMessage) {
 		c.sendCodexAsyncReply()
 		c.sendFollowups()
 	case "turn/completed":
+		c.finishUsage()
 		c.finishCodexPlayback(time.Now())
 		if c.working && params.Turn.Status == "completed" {
 			c.completedAt = time.Now()
@@ -660,6 +698,7 @@ func (c *chat) startTurn(input string, references ...messageReference) bool {
 	if !c.request("turn/start", c.codexTurnInput(input, references...)) {
 		return false
 	}
+	c.beginUsage("")
 	c.beginMode()
 	c.scroll, c.working = 0, true
 	c.codexResponding = false

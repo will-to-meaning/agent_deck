@@ -194,7 +194,7 @@ func (v *workspaceView) Render() error {
 			pane.transcriptFrameAt = now
 			v.transcriptAnimating = v.transcriptAnimating || playback
 			v.statusAnimating = v.statusAnimating || c.scroll == 0 &&
-				(c.showThinking() || appearance["send"] != "off" && c.draftTransfer != nil && len(c.draft) == 0)
+				(c.reservesThinkingLine() && c.working || appearance["send"] != "off" && c.draftTransfer != nil && len(c.draft) == 0)
 		}
 		showMotion := pane.focused || !selecting && c.status().mark == '●'
 		if showMotion && !w.motionOff && !entry.reveal && content.width >= minPaneWidth && content.height >= minPaneHeight {
@@ -216,7 +216,7 @@ func (v *workspaceView) Render() error {
 				historyRail: pane.historyRail,
 			})
 		}
-		v.transcriptAnimating = v.transcriptAnimating || pane.slashAnimating || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding || pane.historyHighlighting
+		v.transcriptAnimating = v.transcriptAnimating || pane.usageAnimating || pane.slashAnimating || pane.tokenDotsAnimating || pane.chartSweeping || pane.historySliding || pane.historyHighlighting
 		c.screen = nil
 		c.mu.Unlock()
 		if entry.reveal {
@@ -497,6 +497,7 @@ type paneScreen struct {
 	focusElapsed        time.Duration
 	statusFrameAt       time.Time
 	transcriptFrameAt   time.Time
+	usageAnimating      bool
 	tokenDotsAnimating  bool
 	chartSweeping       bool
 	historySliding      bool

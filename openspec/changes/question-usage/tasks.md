@@ -1,0 +1,4 @@
+- [x] Track and display turn usage and retries and retain the record with its question.
+- [x] Add an F1 chat appearance setting.
+- [x] Update VERSION.
+- [x] Update CHANGELOG.md.

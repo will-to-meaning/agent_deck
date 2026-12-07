@@ -93,6 +93,7 @@ var chatSettings = []chatSetting{
 	{"send", "Send effect", "发送动效", []chatChoice{
 		{"", "Crossfade", "同步淡入淡出", 0}, {"off", "Off", "关", 0},
 	}},
+	{"usage", "Usage details", "消耗细节", []chatChoice{{"", "Show", "显示", 0}, {"hide", "Hide", "隐藏", 0}}},
 }
 
 func (v *workspaceView) displayedChatAppearance() map[string]string {

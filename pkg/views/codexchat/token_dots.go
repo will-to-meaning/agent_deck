@@ -115,7 +115,12 @@ func (m *tokenDotMeter) advance(now time.Time) {
 
 func (c *chat) drawTokenDots(y, width int, sample core.CodexTokenSample) {
 	center := width / 2
-	columns := min(center-2, width-center-3)
+	c.screen.SetContent(center, y, '│', nil, chartDim)
+	c.drawTokenMeter(y, 1, width-2, center, center, sample, &c.tokenDots)
+}
+
+func (c *chat) drawTokenMeter(y, left, right, leftRail, rightRail int, sample core.CodexTokenSample, m *tokenDotMeter) {
+	columns := min(leftRail-left-1, right-rightRail-1)
 	if columns < 1 {
 		return
 	}
@@ -124,17 +129,23 @@ func (c *chat) drawTokenDots(y, width int, sample core.CodexTokenSample) {
 	if pane != nil {
 		now = pane.transcriptFrameAt
 	}
-	m := &c.tokenDots
 	if now.IsZero() || !m.initialized || sample.Input < m.input.target || sample.Output < m.output.target {
 		*m = tokenDotMeter{initialized: true, input: tokenDotSide{sample.Input, sample.Input}, output: tokenDotSide{sample.Output, sample.Output}}
 	}
 	m.input.target, m.output.target = sample.Input, sample.Output
 	m.advance(now)
 	if pane != nil {
-		pane.tokenDotsAnimating = !m.flight.started.IsZero()
+		if m == &c.tokenDots {
+			pane.tokenDotsAnimating = !m.flight.started.IsZero()
+		} else if !m.flight.started.IsZero() {
+			pane.tokenDotsAnimating = true
+		}
 	}
-	c.screen.SetContent(center, y, '│', nil, chartDim)
 	for _, direction := range []int{-1, 1} {
+		rail := leftRail
+		if direction > 0 {
+			rail = rightRail
+		}
 		side := m.side(direction)
 		digits := splitTokenDigits(side.settled)
 		highest := len(digits) - 1
@@ -164,7 +175,7 @@ func (c *chat) drawTokenDots(y, width int, sample core.CodexTokenSample) {
 			}
 			for count := digits[level]; count > 0; count -= 8 {
 				if offset < columns {
-					c.screen.SetContent(center+direction*(offset+1), y, brailleDots(count, direction < 0), nil, baseStyle.Foreground(tokenLevelColor(highest-level, direction)))
+					c.screen.SetContent(rail+direction*(offset+1), y, brailleDots(count, direction < 0), nil, baseStyle.Foreground(tokenLevelColor(highest-level, direction)))
 				}
 				offset++
 			}
@@ -177,14 +188,14 @@ func (c *chat) drawTokenDots(y, width int, sample core.CodexTokenSample) {
 			landingColumn = offset
 		}
 		if offset > columns || hidden {
-			c.screen.SetContent(center+direction*min(columns, offset+1), y, '…', nil, chartDim)
+			c.screen.SetContent(rail+direction*min(columns, offset+1), y, '…', nil, chartDim)
 		}
 		if landing >= 0 {
-			edge := 1
+			edge := left
 			if direction > 0 {
-				edge = width - 2
+				edge = right
 			}
-			point := transcriptParticle{origin: transcriptPoint{edge, y}, target: transcriptPoint{center + direction*(1+min(landingColumn, columns-1)), y}}.position(progress)
+			point := transcriptParticle{origin: transcriptPoint{edge, y}, target: transcriptPoint{rail + direction*(1+min(landingColumn, columns-1)), y}}.position(progress)
 			glyph, _, _, _ := c.screen.GetContent(point.x, y)
 			if glyph == ' ' || glyph == 0 {
 				glyph = '⠂'

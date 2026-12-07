@@ -1,12 +1,14 @@
 package codexchat
 
 import (
+	"fmt"
+	"github.com/kira-peter/agent_deck/pkg/core"
+	"math"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/kira-peter/agent_deck/pkg/core"
 	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
 	visual "github.com/will-to-meaning/terminal_visuals"
 )
@@ -146,24 +148,102 @@ func (c *chat) showThinking() bool {
 }
 
 func (c *chat) reservesThinkingLine() bool {
-	return c.agentKind() == core.SourceCodex && !c.showToolCalls
+	return !c.showToolCalls
 }
 
-func (c *chat) drawThinking(x, y, width int, pane *paneScreen) {
+func (c *chat) thinkingRows() int {
+	if c.chatAppearance()["usage"] == "hide" {
+		return 1
+	}
+	return 2
+}
+
+type usageField struct {
+	text, final string
+	x, y        int
+}
+
+func (c *chat) drawThinking(x, y, width, rows int, pane *paneScreen, u *questionUsage, fade float64) []usageField {
+	if width <= 0 {
+		return nil
+	}
+	now := time.Now()
+	if pane != nil && !pane.transcriptFrameAt.IsZero() {
+		now = pane.transcriptFrameAt
+	}
 	label := local("Thinking", "思考中")
-	c.draw(x, y, width, label+"...", chartDim)
-	start := textwidth.StringWidth(label)
-	if pane == nil || pane.transcriptFrameAt.IsZero() || start+3 > width {
-		return
+	if c.retrying && u != nil {
+		label = fmt.Sprintf("%s %d", local("Retry", "重试"), u.Retries)
+	} else if c.codexResponding || c.usageExit != nil && len(c.codexPlayback) > 0 {
+		label = local("Writing", "输出中")
 	}
-	step := int(pane.transcriptFrameAt.UnixMilli()/170) % 4
-	for i := range 3 {
-		color := ink.Muted
-		if i == step {
-			color = ink.Accent
+	// Mirror the rails from the two edges, including panes with an even cell count.
+	inset := max(0, (width-12)/2)
+	l, r := x+inset, x+width-1-inset
+	fields := []usageField{}
+	middle := func(row int, text string) int {
+		left := max(l+1, l+1+(r-l-1-textwidth.StringWidth(text))/2)
+		c.draw(left, row, r-left, text, chartDim)
+		return left
+	}
+	left := middle(y, label)
+	if pane != nil && !pane.transcriptFrameAt.IsZero() {
+		span := textwidth.StringWidth(label)
+		head := float64(now.UnixMilli()%1500)/1500*float64(span+6) - 3
+		col := left
+		for _, glyph := range label {
+			cells := textwidth.StringWidth(string(glyph))
+			if col+cells > r {
+				break
+			}
+			strength := max(0, 1-math.Abs(float64(col-left)+float64(cells-1)/2-head)/2.5)
+			color := visual.Mix(ink.Muted, ink.Accent, strength)
+			c.screen.SetContent(col, y, glyph, nil, baseStyle.Foreground(inkColor(color)))
+			col += cells
 		}
-		c.screen.SetContent(x+start+i, y, '.', nil, baseStyle.Foreground(inkColor(color)))
 	}
+	if rows == 2 && u != nil {
+		end := now
+		if !u.Ended.IsZero() {
+			end = u.Ended
+		}
+		elapsed := max(time.Duration(0), end.Sub(u.Started)).Truncate(time.Second)
+		seconds := int64(elapsed / time.Second)
+		clock := fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+		cx := middle(y-1, clock)
+		fields = append(fields, usageField{clock, elapsed.String(), cx, y - 1})
+		if min(l-x-1, x+width-2-r) > 0 && (u.Input > 0 || u.Output > 0) {
+			for row := y - rows + 1; row <= y; row++ {
+				c.draw(l, row, 1, "│", chartDim)
+				c.draw(r, row, 1, "│", chartDim)
+			}
+		}
+		c.drawTokenMeter(y, x, x+width-1, l, r, core.CodexTokenSample{Input: u.Input, Output: u.Output}, &c.thinkingDots)
+		if u.Reported {
+			in, out := compactTokens(u.Input), compactTokens(u.Output)
+			ix := l - 4 - len(in)
+			if ix >= x {
+				c.draw(ix, y-1, l-ix, in+" IN", baseStyle.Foreground(inputColor))
+				fields = append(fields, usageField{in, "IN " + in, ix, y - 1})
+			}
+			if r+5+len(out) <= x+width {
+				c.draw(r+2, y-1, x+width-r-2, "OUT "+out, baseStyle.Foreground(outputColor))
+				fields = append(fields, usageField{out, "OUT " + out, r + 6, y - 1})
+			}
+		}
+	}
+	if fade > 0 {
+		for row := y - rows + 1; row <= y; row++ {
+			for col := x; col < x+width; {
+				glyph, comb, style, w := c.screen.GetContent(col, row)
+				if glyph != ' ' && glyph != 0 {
+					c.screen.SetContent(col, row, glyph, comb, fadeTextStyle(style, 1-fade))
+				}
+				col += max(1, w)
+			}
+		}
+	}
+	return fields
 }
 
 func (c *chat) drawRevealingText(x, y, width int, row transcriptRow, spans []messageReveal, now time.Time) {

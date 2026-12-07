@@ -24,8 +24,16 @@ type claudeContent struct {
 	IsError              bool `json:"is_error"`
 }
 
+type claudeUsage struct {
+	Input      int64 `json:"input_tokens"`
+	Output     int64 `json:"output_tokens"`
+	CacheRead  int64 `json:"cache_read_input_tokens"`
+	CacheWrite int64 `json:"cache_creation_input_tokens"`
+}
+
 type claudeEvent struct {
 	Type, Subtype, Model, Result string
+	Attempt                      int
 	UUID                         string
 	SessionID                    string   `json:"session_id"`
 	ParentToolID                 string   `json:"parent_tool_use_id"`
@@ -41,6 +49,7 @@ type claudeEvent struct {
 		Input                       map[string]json.RawMessage
 	}
 	Message struct {
+		Usage   *claudeUsage
 		ID      string
 		Model   string
 		Content []claudeContent
@@ -48,15 +57,14 @@ type claudeEvent struct {
 	Event struct {
 		Type    string
 		Index   int
-		Message struct{ ID string }
-		Delta   struct{ Type, Text string }
+		Message struct {
+			ID    string
+			Usage *claudeUsage
+		}
+		Usage *claudeUsage
+		Delta struct{ Type, Text string }
 	}
-	Usage struct {
-		Input      int64 `json:"input_tokens"`
-		Output     int64 `json:"output_tokens"`
-		CacheRead  int64 `json:"cache_read_input_tokens"`
-		CacheWrite int64 `json:"cache_creation_input_tokens"`
-	}
+	Usage claudeUsage
 }
 
 func (c *chat) connectClaude(historyPath string, wake func()) {
@@ -184,6 +192,8 @@ func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 	userID := newClaudeID()
 	message := claudeInput(input, references)
 	c.appendClaudeMessage(prefix+"user", "user", message, userID)
+	c.codexResponding = false
+	c.beginUsage(userID)
 	c.beginMode()
 	c.scroll, c.working = 0, true
 	c.notice, c.stopClaude = "", cancel
@@ -262,6 +272,7 @@ func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 			stopTimer.Stop()
 		}
 		if !c.closed {
+			c.finishUsage()
 			c.working, c.stopClaude, c.interruptClaude = false, nil, nil
 			c.prompts = nil
 			switch {
@@ -371,10 +382,27 @@ func claudeAutoEligible(tool, blockedPath string, input map[string]json.RawMessa
 }
 
 type claudeTurn struct {
+	usage             map[string]claudeUsage
 	prefix            string
 	streamMessageID   string
 	message           int
 	finished, replied bool
+}
+
+func (t *claudeTurn) observeUsage(c *chat, id string, value *claudeUsage) {
+	u := c.liveUsage
+	if u == nil || value == nil || id == "" {
+		return
+	}
+	if t.usage == nil {
+		t.usage = make(map[string]claudeUsage)
+	}
+	previous := t.usage[id]
+	current := claudeUsage{Input: max(previous.Input, value.Input), CacheRead: max(previous.CacheRead, value.CacheRead), CacheWrite: max(previous.CacheWrite, value.CacheWrite), Output: max(previous.Output, value.Output)}
+	u.Input += current.Input - previous.Input + current.CacheRead - previous.CacheRead + current.CacheWrite - previous.CacheWrite
+	u.Output += current.Output - previous.Output
+	u.Reported = true
+	t.usage[id] = current
 }
 
 func (t *claudeTurn) textID(index int) string {
@@ -390,17 +418,29 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 	}
 	switch event.Type {
 	case "system":
+		if event.Subtype == "api_retry" && c.liveUsage != nil {
+			c.retrying = true
+			c.liveUsage.Retries = max(c.liveUsage.Retries, event.Attempt)
+		}
 		if event.Subtype == "init" && event.Model != "" {
 			c.model = event.Model
+			if c.liveUsage != nil {
+				c.liveUsage.Model = c.model
+			}
 		}
 		if event.Subtype == "init" || event.Subtype == "status" {
 			c.recordClaudeMode(event.PermissionMode)
 		}
 	case "stream_event":
+		c.retrying = false
 		if event.Event.Type == "message_start" {
 			t.streamMessageID = event.Event.Message.ID
+			c.codexResponding = false
+			t.observeUsage(c, t.streamMessageID, event.Event.Message.Usage)
 		}
+		t.observeUsage(c, t.streamMessageID, event.Event.Usage)
 		if event.Event.Delta.Type == "text_delta" {
+			c.codexResponding = true
 			c.lastActivity = time.Now()
 			id := t.textID(event.Event.Index)
 			if i, ok := c.itemIndex[id]; ok {
@@ -410,10 +450,15 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 			}
 		}
 	case "assistant":
+		c.retrying = false
+		t.observeUsage(c, event.Message.ID, event.Message.Usage)
 		c.lastActivity = time.Now()
 		c.used = true
 		if event.Message.Model != "" && event.Message.Model != "<synthetic>" {
 			c.model = event.Message.Model
+			if c.liveUsage != nil {
+				c.liveUsage.Model = c.model
+			}
 		}
 		messageID := event.UUID
 		if messageID == "" {
@@ -422,9 +467,11 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		for i, part := range event.Message.Content {
 			switch part.Type {
 			case "text":
+				c.codexResponding = true
 				c.appendClaudeMessage(t.textID(i), "assistant", part.Text, messageID)
 				t.replied = true
 			case "tool_use":
+				c.codexResponding = false
 				command := part.Name
 				var args struct {
 					Command  string
@@ -491,6 +538,9 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		}
 		input := event.Usage.Input + event.Usage.CacheRead + event.Usage.CacheWrite
 		output := event.Usage.Output
+		if u := c.liveUsage; u != nil {
+			u.Input, u.Output, u.Reported = input, output, true
+		}
 		if n := len(c.chart.samples); n > 0 {
 			input += c.chart.samples[n-1].Input
 			output += c.chart.samples[n-1].Output

@@ -2,6 +2,7 @@ package codexchat
 
 import (
 	"encoding/json"
+	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestCodexTranscriptShowsThinkingUntilSentenceIsReady(t *testing.T) {
 	receive("turn/started", `{"turn":{"id":"turn"}}`)
 	c.renderTranscript(0, 12, 60)
 	label := []rune(local("Thinking", "思考中"))
-	if glyph, _, _, _ := screen.GetContent(2, 11); !c.showThinking() || glyph != label[0] {
+	if glyph, _, _, _ := screen.GetContent((60-textwidth.StringWidth(string(label)))/2, 11); !c.showThinking() || glyph != label[0] {
 		t.Fatal("the running turn should show Thinking on the latest transcript line")
 	}
 
@@ -121,14 +122,16 @@ func TestThinkingLineKeepsTranscriptRowsInPlace(t *testing.T) {
 	if string(snapshot()) != idle {
 		t.Fatal("the transcript should not move when Thinking appears")
 	}
-	if r, _, _, _ := screen.GetContent(2, bottom-1); r == ' ' {
+	if r, _, _, _ := screen.GetContent(30, bottom-1); r == ' ' {
 		t.Fatal("Thinking should be drawn on the reserved row")
 	}
 	c.codexResponding = true
 	if string(snapshot()) != idle {
-		t.Fatal("the transcript should not move when Thinking disappears")
+		t.Fatal("the transcript should not move during output")
 	}
-	if r, _, _, _ := screen.GetContent(2, bottom-1); r != ' ' {
+	c.working = false
+	snapshot()
+	if r, _, _, _ := screen.GetContent(30, bottom-1); r != ' ' {
 		t.Fatal("the reserved row should be cleared when there is no status")
 	}
 }
