@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kira-peter/agent_deck/pkg/core"
@@ -73,7 +74,8 @@ type claudeEvent struct {
 		Usage *claudeUsage
 		Delta struct{ Type, Text string }
 	}
-	Usage claudeUsage
+	Usage         claudeUsage
+	RateLimitInfo claudeRateLimit `json:"rate_limit_info"`
 }
 
 func (c *chat) connectClaude(historyPath string, wake func()) {
@@ -111,6 +113,11 @@ func (c *chat) connectClaude(historyPath string, wake func()) {
 	}
 	if !modified.IsZero() && usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens > 0 {
 		c.chart.record(core.CodexTokenSample{At: modified, Input: usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens, Output: usage.OutputTokens})
+	}
+	if c.quota.readAt.IsZero() {
+		if quota, ok := claudeQuotaCache(c.home); ok {
+			c.quota = quota
+		}
 	}
 	c.ready = true
 }
@@ -429,8 +436,52 @@ type claudeTurn struct {
 	usage             map[string]claudeUsage
 	prefix            string
 	streamMessageID   string
-	message           int
+	streamed          string
 	finished, replied bool
+}
+
+var (
+	claudeQuotas   = map[string]codexQuota{}
+	claudeQuotasMu sync.Mutex
+)
+
+func claudeQuotaCache(home string) (codexQuota, bool) {
+	claudeQuotasMu.Lock()
+	defer claudeQuotasMu.Unlock()
+	quota, ok := claudeQuotas[home]
+	return quota, ok
+}
+
+type claudeRateLimit struct {
+	Status        string
+	RateLimitType string `json:"rateLimitType"`
+	Utilization   float64
+	ResetsAt      int64
+}
+
+func (c *chat) recordClaudeQuota(info claudeRateLimit) {
+	minutes := 0
+	switch info.RateLimitType {
+	case "five_hour":
+		minutes = 300
+	case "seven_day":
+		minutes = 10080
+	default:
+		return
+	}
+	if !c.quota.readAt.IsZero() && minutes < c.quota.minutes {
+		return
+	}
+	used := info.Utilization
+	if used < 0 {
+		used = 0
+	} else if used > 1 {
+		used = 1
+	}
+	c.quota = codexQuota{remaining: (1 - used) * 100, minutes: minutes, reset: info.ResetsAt, readAt: time.Now()}
+	claudeQuotasMu.Lock()
+	claudeQuotas[c.home] = c.quota
+	claudeQuotasMu.Unlock()
 }
 
 func (c *chat) recordClaudeSpeed(speed string) {
@@ -462,8 +513,23 @@ func (t *claudeTurn) observeUsage(c *chat, id string, value *claudeUsage) {
 	t.usage[id] = current
 }
 
-func (t *claudeTurn) textID(index int) string {
-	return fmt.Sprintf("%s%d-%d", t.prefix, t.message, index)
+func (t *claudeTurn) textID() string {
+	return t.prefix + "assistant"
+}
+
+// replyText keeps one assistant bubble for the whole turn. A streamed prefix is
+// replaced by its final snapshot; text from the next model call is appended.
+func (t *claudeTurn) replyText(current, block string) string {
+	if t.streamed != "" && strings.HasPrefix(block, t.streamed) {
+		current = strings.TrimSuffix(current, t.streamed)
+	} else if t.streamed != "" && strings.HasPrefix(t.streamed, block) {
+		return current
+	}
+	t.streamed = ""
+	if current == "" {
+		return block
+	}
+	return current + "\n\n" + block
 }
 
 func (t *claudeTurn) apply(c *chat, event claudeEvent) {
@@ -501,6 +567,8 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		if event.Subtype == "init" || event.Subtype == "status" {
 			c.recordClaudeMode(event.PermissionMode)
 		}
+	case "rate_limit_event":
+		c.recordClaudeQuota(event.RateLimitInfo)
 	case "stream_event":
 		c.retrying = false
 		if event.Event.Type == "message_start" {
@@ -512,7 +580,8 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		if event.Event.Delta.Type == "text_delta" {
 			c.codexResponding = true
 			c.lastActivity = time.Now()
-			id := t.textID(event.Event.Index)
+			id := t.textID()
+			t.streamed += event.Event.Delta.Text
 			if i, ok := c.itemIndex[id]; ok {
 				c.items[i].Text += event.Event.Delta.Text
 			} else {
@@ -534,11 +603,16 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		if messageID == "" {
 			messageID = event.Message.ID
 		}
-		for i, part := range event.Message.Content {
+		for _, part := range event.Message.Content {
 			switch part.Type {
 			case "text":
 				c.codexResponding = true
-				c.appendClaudeMessage(t.textID(i), "assistant", part.Text, messageID)
+				id := t.textID()
+				var current string
+				if i, ok := c.itemIndex[id]; ok {
+					current = c.items[i].Text
+				}
+				c.appendClaudeMessage(id, "assistant", t.replyText(current, part.Text), messageID)
 				t.replied = true
 			case "tool_use":
 				c.codexResponding = false
@@ -557,7 +631,6 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 				c.saveItem(item{ID: part.ID, Type: "commandExecution", Command: command, Status: "inProgress"})
 			}
 		}
-		t.message++
 		t.streamMessageID = ""
 	case "user":
 		for _, part := range event.Message.Content {
@@ -600,7 +673,7 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		} else {
 			c.used = true
 			if !t.replied && event.Result != "" {
-				c.appendClaudeMessage(t.textID(0), "assistant", event.Result, event.UUID)
+				c.appendClaudeMessage(t.textID(), "assistant", event.Result, event.UUID)
 			}
 			if len(event.Denials) > 0 {
 				c.notice = local("A Claude Code tool call was declined.", "Claude Code 工具调用被拒绝。")

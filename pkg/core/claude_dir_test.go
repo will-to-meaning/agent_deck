@@ -1,7 +1,10 @@
 package core
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +44,26 @@ func TestDecodePathFallback(t *testing.T) {
 	}
 	if got := DecodePath("D--StarCore-config-config-tool"); got != want {
 		t.Errorf("DecodePath = %q, want %q", got, want)
+	}
+}
+
+func TestSessionHistorySkipsToolResultsAndSubagents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	body := strings.Join([]string{
+		`{"type":"user","uuid":"u1","message":{"role":"user","content":"fix it"}}`,
+		`{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Looking."},{"type":"tool_use","id":"tool-1","name":"Read"}]}}`,
+		`{"type":"user","uuid":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"file text"}]}}`,
+		`{"type":"assistant","uuid":"a2","parent_tool_use_id":"tool-1","message":{"role":"assistant","content":[{"type":"text","text":"subagent"}]}}`,
+		`{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}`,
+	}, "\n")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := NewClaudeDir(t.TempDir()).GetSessionMessagesFromFile(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 3 || messages[0].Content != "fix it" || messages[1].Content != "Looking." || messages[2].Content != "Done." {
+		t.Fatalf("tool results and subagents should stay out of history: %+v", messages)
 	}
 }

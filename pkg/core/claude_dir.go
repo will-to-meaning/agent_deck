@@ -746,9 +746,10 @@ func (cd *ClaudeDir) GetSessionMessagesFromFile(filePath string, maxMessages int
 		line := scanner.Bytes()
 
 		var raw struct {
-			Type    string `json:"type"`
-			UUID    string `json:"uuid"`
-			Message struct {
+			Type         string `json:"type"`
+			UUID         string `json:"uuid"`
+			ParentToolID string `json:"parent_tool_use_id"`
+			Message      struct {
 				ID      string          `json:"id"`
 				Role    string          `json:"role"`
 				Content json.RawMessage `json:"content"`
@@ -760,12 +761,12 @@ func (cd *ClaudeDir) GetSessionMessagesFromFile(filePath string, maxMessages int
 			continue
 		}
 
-		if raw.Type != "user" && raw.Type != "assistant" {
+		if raw.ParentToolID != "" || (raw.Type != "user" && raw.Type != "assistant") {
 			continue
 		}
 
 		content := extractTextContent(raw.Message.Content)
-		if content == "" {
+		if content == "" || raw.Type == "user" && !userTextContent(raw.Message.Content) {
 			continue
 		}
 
@@ -813,6 +814,26 @@ func extractTextContent(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// userTextContent reports whether a user record contains a typed message.
+// Tool results also carry text, but they belong to the tool row, not the transcript.
+func userTextContent(raw json.RawMessage) bool {
+	if len(raw) == 0 || raw[0] != '[' {
+		return true
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return true
+	}
+	for _, b := range blocks {
+		if b.Type == "text" {
+			return true
+		}
+	}
+	return false
 }
 
 // Utility function for formatting sizes

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/kira-peter/agent_deck/pkg/core"
 )
 
 func TestCodexQuotaPollReadsLongestCodexWindowEveryTenSeconds(t *testing.T) {
@@ -65,6 +66,22 @@ func TestCodexQuotaBarAnimatesEachLostPoint(t *testing.T) {
 	bar.update(&chat{}, codexQuota{remaining: 40, minutes: 10080, reset: 1, readAt: now}, now, false)
 	if bar.animating(now) {
 		t.Fatal("switching to a different pane's account must not animate its balance as spending")
+	}
+}
+
+func TestClaudeWorkspaceShowsItsOwnQuota(t *testing.T) {
+	now := time.Now()
+	claude := &chat{kind: core.SourceClaude, ready: true, quota: codexQuota{remaining: 94, minutes: 10080, reset: 200, readAt: now}}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{claude}}}
+	v.updateWorkspaceQuota(now)
+	if v.quotaBar.source != claude || v.quotaBar.to != 94 {
+		t.Fatalf("a Claude pane should drive the footer quota, got %+v", v.quotaBar)
+	}
+	waiting := &chat{kind: core.SourceClaude, ready: true}
+	v = &workspaceView{workspace: &workspace{tabs: []*chat{waiting, claude}, active: 0}}
+	v.updateWorkspaceQuota(now)
+	if v.quotaBar.source != claude {
+		t.Fatal("a Claude pane without a reading should fall through to the next pane")
 	}
 }
 

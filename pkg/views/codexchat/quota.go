@@ -98,11 +98,26 @@ func (v *workspaceView) updateWorkspaceQuota(now time.Time) {
 	for offset := range w.tabs {
 		c := w.tabs[(w.active+offset)%len(w.tabs)]
 		c.mu.Lock()
-		if c.agentKind() != core.SourceCodex || c.server == nil || !c.ready || c.closed {
+		if !c.ready || c.closed {
 			c.mu.Unlock()
 			continue
 		}
-		c.pollCodexQuota(now)
+		switch c.agentKind() {
+		case core.SourceCodex:
+			if c.server == nil {
+				c.mu.Unlock()
+				continue
+			}
+			c.pollCodexQuota(now)
+		case core.SourceClaude:
+			if c.quota.readAt.IsZero() {
+				c.mu.Unlock()
+				continue
+			}
+		default:
+			c.mu.Unlock()
+			continue
+		}
 		quota := c.quota
 		c.mu.Unlock()
 		v.quotaBar.update(c, quota, now, w.motionOff)

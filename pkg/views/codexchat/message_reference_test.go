@@ -71,7 +71,7 @@ func TestClaudeReferencesUseNativeMessageUUID(t *testing.T) {
 	}
 	turn.apply(c, event)
 	message := newTranscriptMessage(c.items[0], c.transcriptRows(c.items[0], 55))
-	if message.id != "native-event-id" || message.key != "local-0-0" {
+	if message.id != "native-event-id" || message.key != "local-assistant" {
 		t.Fatalf("Claude references should keep the native message identity, got %+v", message)
 	}
 }
