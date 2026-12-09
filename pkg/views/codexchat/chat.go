@@ -521,7 +521,7 @@ func (c *chat) queueApproval(msg rpcMessage) {
 		accept = accept || string(decision) == `"accept"`
 		decline = decline || string(decision) == `"decline"`
 	}
-	details := []string{params.Reason}
+	var details []string
 	hasTarget := false
 	switch {
 	case params.Network != nil:
@@ -543,7 +543,7 @@ func (c *chat) queueApproval(msg rpcMessage) {
 		}
 	}
 	oneTimeOperation := params.Network == nil && params.Root == ""
-	c.queuePermission(string(msg.ID), strings.TrimSpace(strings.Join(details, "\n")), accept && hasTarget, oneTimeOperation, func(allowed bool) {
+	c.queuePermission(string(msg.ID), params.Reason, strings.Join(details, "\n"), accept && hasTarget, oneTimeOperation, func(allowed bool) {
 		decision := "cancel"
 		if allowed {
 			decision = "accept"

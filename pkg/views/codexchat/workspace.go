@@ -650,6 +650,13 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			if len(w.tabs) > 0 && !w.overview {
 				c := w.tabs[w.active]
 				c.mu.Lock()
+				if len(c.prompts) > 0 && c.prompts[0].approval {
+					text := c.prompts[0].approvalText(c.agentKind().Label())
+					c.mu.Unlock()
+					v.selection = transcriptSelection{text: text}
+					v.copyTranscriptSelection()
+					return nil
+				}
 				c.interrupt()
 				c.mu.Unlock()
 				return nil

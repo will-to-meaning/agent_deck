@@ -1,8 +1,10 @@
 package codexchat
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/kira-peter/agent_deck/pkg/ui/textwidth"
 	"slices"
 	"strings"
 
@@ -28,6 +30,7 @@ type sessionPrompt struct {
 	answers           map[string][]string
 	page, choice      int
 	line              int
+	approval          bool
 	editing           bool
 	async             bool
 	input             []rune
@@ -37,7 +40,7 @@ func (c *chat) removePrompt(id string) {
 	c.prompts = slices.DeleteFunc(c.prompts, func(p sessionPrompt) bool { return p.id == id })
 }
 
-func (c *chat) queuePermission(id, detail string, allow, autoEligible bool, reply func(bool)) {
+func (c *chat) queuePermission(id, explanation, detail string, allow, autoEligible bool, reply func(bool)) {
 	var autoAccept func()
 	if allow && autoEligible {
 		autoAccept = func() { reply(true) }
@@ -46,12 +49,12 @@ func (c *chat) queuePermission(id, detail string, allow, autoEligible bool, repl
 			return
 		}
 	}
-	question := promptQuestion{ID: "decision", Options: []promptOption{{Label: local("Decline", "拒绝")}}}
+	question := promptQuestion{ID: "decision", Question: explanation, Options: []promptOption{{Label: local("Decline", "拒绝")}}}
 	if allow {
 		question.Options = append([]promptOption{{Label: local("Allow once", "允许本次")}}, question.Options...)
 	}
 	c.prompts = append(c.prompts, sessionPrompt{
-		id: id, title: local("Approval required", "请求审批"), detail: detail,
+		approval: true, id: id, title: local("Approval required", "请求审批"), detail: detail,
 		questions: []promptQuestion{question}, choice: len(question.Options) - 1, autoAccept: autoAccept,
 		reply: func(answers map[string][]string) {
 			reply(allow && slices.Equal(answers[question.ID], []string{question.Options[0].Label}))
@@ -234,6 +237,41 @@ func (p *sessionPrompt) goTo(page int) {
 	}
 }
 
+// Only explanatory text is Markdown. Operational details such as commands,
+// paths, diffs and JSON must keep their literal punctuation.
+func promptDetailRows(explanation, literal string, width int) []transcriptRow {
+	var rows []transcriptRow
+	explanation = strings.TrimSpace(explanation)
+	var pretty bytes.Buffer
+	if explanation != "" {
+		if (explanation[0] == '{' || explanation[0] == '[') && json.Indent(&pretty, []byte(explanation), "", "  ") == nil {
+			literal = strings.TrimRight(pretty.String()+"\n"+literal, "\n")
+		} else {
+			rows = markdownRows(explanation, 0, width, baseStyle)
+		}
+	}
+	if literal != "" {
+		wrapRows(literal, width, func(line string, continued bool) {
+			rows = append(rows, transcriptRow{text: line, continuation: continued, style: baseStyle.Foreground(inkColor(ink.Secondary))})
+		})
+	}
+	return rows
+}
+
+func (p *sessionPrompt) approvalText(agent string) string {
+	q := p.question()
+	parts := []string{agent + " · " + p.title}
+	for _, s := range []string{q.Question, p.detail} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	for i, opt := range q.Options {
+		parts = append(parts, fmt.Sprintf("%d. %s", i+1, opt.Label))
+	}
+	return strings.Join(parts, "\n")
+}
+
 func (c *chat) renderPrompt(width, height int) {
 	p := &c.prompts[0]
 	q := p.question()
@@ -244,12 +282,34 @@ func (c *chat) renderPrompt(width, height int) {
 		title += fmt.Sprintf(" (%d/%d)", p.page+1, len(p.questions))
 	}
 	c.draw(2, 3, width-4, title, style.Bold(true))
-	detail := strings.TrimSpace(strings.Join([]string{q.Question, p.detail}, "\n"))
-	lines := wrap(detail, width-4)
+	var message *transcriptMessage
+	pane, _ := c.screen.(*paneScreen)
+	if p.approval && pane != nil && pane.addTranscriptRow != nil {
+		message = &transcriptMessage{text: p.approvalText(c.agentKind().Label()), approval: true}
+	}
+	hit := func(y int, line transcriptRow) {
+		if message == nil {
+			return
+		}
+		line.text = textwidth.Truncate(line.text, width-4)
+		line.bubble = &transcriptBubble{width: width - 4}
+		pane.addTranscriptRow(pane.x+2, pane.y+y, line, message)
+	}
+	hit(3, transcriptRow{text: title})
+	lines := promptDetailRows(q.Question, p.detail, width-4)
 	rows := min(max(height-10, 2), len(lines))
 	p.line = min(p.line, max(len(lines)-rows, 0))
 	for i, line := range lines[p.line : p.line+rows] {
-		c.draw(2, 4+i, width-4, line, baseStyle)
+		hit(4+i, line)
+		if len(line.markdown) == 0 {
+			c.draw(2, 4+i, width-4, line.text, line.style)
+			continue
+		}
+		x := 2
+		for _, run := range line.markdown {
+			c.draw(x, 4+i, width-x-2, run.text, run.style)
+			x += textwidth.StringWidth(run.text)
+		}
 	}
 	y := 4 + rows
 	if p.editing {
@@ -276,7 +336,9 @@ func (c *chat) renderPrompt(width, height int) {
 			}
 			label = check + label
 		}
-		c.draw(2, y+i-start, width-4, fmt.Sprintf("%s%d. %s", marker, i+1, label), optionStyle)
+		text := fmt.Sprintf("%s%d. %s", marker, i+1, label)
+		hit(y+i-start, transcriptRow{text: text})
+		c.draw(2, y+i-start, width-4, text, optionStyle)
 	}
 	if info := options[p.choice].Description; info != "" {
 		c.draw(2, height-2, width-4, cleanLine(info), chartDim)
@@ -286,6 +348,9 @@ func (c *chat) renderPrompt(width, height int) {
 		hint = local("↑↓ Move · Space Toggle · Enter · Esc", "↑↓ 移动 · 空格勾选 · Enter · Esc")
 	} else if len(lines) > rows {
 		hint += " · PgUp/Dn"
+	}
+	if p.approval {
+		hint += " · " + local("Ctrl+C Copy", "Ctrl+C 复制")
 	}
 	c.draw(2, height-1, width-4, c.stopHint()+" · "+hint, style)
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,12 @@ type claudeUsage struct {
 }
 
 type claudeEvent struct {
+	Response struct {
+		Subtype   string
+		RequestID string `json:"request_id"`
+		Response  struct{ Models []struct{ Value string } }
+	}
+
 	Type, Subtype, Model, Result string
 	Attempt                      int
 	UUID                         string
@@ -44,6 +51,7 @@ type claudeEvent struct {
 	Denials                      []json.RawMessage `json:"permission_denials"`
 	RequestID                    string            `json:"request_id"`
 	Request                      struct {
+		DecisionReason              string `json:"decision_reason"`
 		Subtype, Title, Description string
 		ToolName                    string `json:"tool_name"`
 		BlockedPath                 string `json:"blocked_path"`
@@ -107,6 +115,19 @@ func (c *chat) connectClaude(historyPath string, wake func()) {
 	c.ready = true
 }
 
+// Claude starts a new CLI process per turn, including resumed conversations.
+func (v *workspaceView) selectClaudeModel(c *chat, id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.desiredModel = id
+	c.pendingModel = ""
+	if !c.working {
+		c.model = id
+	}
+	v.modelToast = fmt.Sprintf(local("Next turn: %s", "下一轮模型：%s"), id)
+	v.modelToastUntil = time.Now().Add(time.Second)
+}
+
 func newClaudeID() string {
 	id := make([]byte, 16)
 	rand.Read(id)
@@ -154,6 +175,7 @@ func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 	}
 	if c.desiredModel != "" {
 		args = append(args, "--model="+c.desiredModel)
+		c.model = c.desiredModel
 	}
 	if mode := c.claudeModeFlag(); mode != "" {
 		args = append(args, mode)
@@ -359,9 +381,29 @@ func (c *chat) queueClaudePrompt(event claudeEvent, send func(map[string]any)) {
 		})
 		return
 	}
-	input, _ := json.MarshalIndent(request.Input, "", "  ")
-	detail := strings.TrimSpace(strings.Join([]string{request.ToolName, request.Title, request.Description, request.BlockedPath, string(input)}, "\n"))
-	c.queuePermission(id, detail, request.ToolName != "" && request.Input != nil, claudeAutoEligible(request.ToolName, request.BlockedPath, request.Input), decide)
+	parts := []string{request.Title, request.Description, request.DecisionReason}
+	literal := maps.Clone(request.Input)
+	keys := []string{"description"}
+	if request.ToolName == "ExitPlanMode" {
+		keys = append(keys, "plan")
+	}
+	for _, key := range keys {
+		var value string
+		if json.Unmarshal(literal[key], &value) == nil && strings.TrimSpace(value) != "" {
+			if value != request.Description {
+				parts = append(parts, value)
+			}
+			delete(literal, key)
+		}
+	}
+	input, _ := json.MarshalIndent(literal, "", "  ")
+	explanation := strings.TrimSpace(strings.Join(parts, "\n\n"))
+	detail := request.ToolName + "\n"
+	if request.BlockedPath != "" {
+		detail += request.BlockedPath + "\n"
+	}
+	detail += string(input)
+	c.queuePermission(id, explanation, detail, request.ToolName != "" && request.Input != nil, claudeAutoEligible(request.ToolName, request.BlockedPath, request.Input), decide)
 }
 
 func claudeAutoEligible(tool, blockedPath string, input map[string]json.RawMessage) bool {
@@ -432,6 +474,19 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 		c.threadID = event.SessionID
 	}
 	switch event.Type {
+	case "control_response":
+		reply := event.Response
+		if reply.Subtype == "success" && reply.RequestID == "deck-init" && len(reply.Response.Models) > 0 {
+			var models []string
+			for _, m := range reply.Response.Models {
+				if m.Value != "" {
+					models = append(models, m.Value)
+				}
+			}
+			if len(models) > 0 {
+				c.models = models
+			}
+		}
 	case "system":
 		if event.Subtype == "api_retry" && c.liveUsage != nil {
 			c.retrying = true

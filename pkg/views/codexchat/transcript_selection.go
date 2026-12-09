@@ -86,6 +86,9 @@ func (s transcriptSelection) menu() transcriptMenu {
 		{action: transcriptFollowUp, label: local("Follow up", "追问"), enabled: hasReference},
 		{action: transcriptCopyToDraft, label: local("Copy and paste into input", "复制并粘贴到发送框"), enabled: hasText},
 	}
+	if s.message != nil && s.message.approval {
+		items = items[:1]
+	}
 	if s.draft {
 		items = []transcriptMenuItem{
 			{action: transcriptCopy, label: local("Copy", "拷贝"), enabled: hasText},

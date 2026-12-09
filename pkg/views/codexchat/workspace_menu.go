@@ -70,16 +70,17 @@ const (
 )
 
 type workspaceMenu struct {
-	kind        menuKind
-	list        visual.OptionList
-	wrap        visual.FanWrap
-	allModels   bool
-	window      int
-	input       []rune
-	flashAt     time.Time
-	openedAt    time.Time
-	notice      string
-	chatSetting int
+	kind             menuKind
+	list             visual.OptionList
+	wrap             visual.FanWrap
+	allModels        bool
+	claudeSlashModel bool
+	window           int
+	input            []rune
+	flashAt          time.Time
+	openedAt         time.Time
+	notice           string
+	chatSetting      int
 }
 
 type menuRow struct {
@@ -374,6 +375,9 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 		}
 		rows := []menuRow{{label: local("Enter a model ID…", "手动输入模型 ID…")}}
 		models := slices.Clone(c.models)
+		if c.agentKind() == core.SourceClaude && len(models) == 0 {
+			models = []string{"sonnet", "opus", "haiku"}
+		}
 		for _, id := range []string{c.model, c.pendingModel} {
 			if id != "" && !slices.Contains(models, id) {
 				models = append(models, id)
@@ -673,10 +677,11 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 			v.menu.allModels = i == 1
 		case menuModel:
 			if i == 0 {
-				window, all := m.window, m.allModels
+				window, all, claudeSlash := m.window, m.allModels, m.claudeSlashModel
 				v.pushMenu(menuModelText, 0)
 				v.menu.window = window
 				v.menu.allModels = all
+				v.menu.claudeSlashModel = claudeSlash
 			} else {
 				v.stageModel(m.window, rows[i].label)
 			}
@@ -689,6 +694,11 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 
 func (v *workspaceView) stageModel(index int, id string) {
 	w := v.workspace
+	if v.menu.claudeSlashModel {
+		v.finishMenuChoice()
+		v.selectClaudeModel(w.tabs[index], id)
+		return
+	}
 	active, overview := w.active, w.overview
 	all := v.menu.allModels
 	v.finishMenuChoice()

@@ -196,3 +196,32 @@ func TestDollarMenuFiltersAndInsertsAnEnabledSkill(t *testing.T) {
 		t.Fatalf("Codex should receive one structured input for the selected skill: %+v", input)
 	}
 }
+func TestClaudeSlashModelTargetsNextTurn(t *testing.T) {
+	c := &chat{kind: "claude", threadID: "existing", ready: true, working: true, model: "current"}
+	v := &workspaceView{workspace: &workspace{tabs: []*chat{c}, motionOff: true}}
+	for _, r := range "/model opus" {
+		if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyRune, r, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if c.desiredModel != "opus" || c.model != "current" || !c.working || c.threadID != "existing" {
+		t.Fatal("model selection must preserve the running Claude turn")
+	}
+	c.working = false
+	for _, r := range "/model" {
+		v.HandleEvent(tcell.NewEventKey(tcell.KeyRune, r, 0))
+	}
+	v.HandleEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
+	_, rows := v.menuRows()
+	if len(rows) < 4 || rows[1].label != "sonnet" {
+		t.Fatalf("missing Claude model choices: %+v", rows)
+	}
+	v.menu.list.Selected = 1
+	v.HandleEvent(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
+	if c.desiredModel != "sonnet" || c.model != "sonnet" || v.workspace.tabs[0] != c {
+		t.Fatal("picker must change the existing Claude pane")
+	}
+}

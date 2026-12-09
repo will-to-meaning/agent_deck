@@ -101,11 +101,20 @@ func (v *workspaceView) runSlash(command slashCommand, args string) error {
 	case "model":
 		v.closeSlash()
 		if args != "" {
-			v.stageModel(w.active, args)
+			if strings.ContainsAny(args, " \t\r\n") {
+				v.message = local("Enter a model ID without spaces.", "请输入不带空格的模型 ID。")
+				return nil
+			}
+			if c.agentKind() == core.SourceClaude {
+				v.selectClaudeModel(c, args)
+			} else {
+				v.stageModel(w.active, args)
+			}
 			return nil
 		}
 		v.fanPane = w.active
 		v.openMenu(menuModel, 0)
+		v.menu.claudeSlashModel = c.agentKind() == core.SourceClaude
 		v.menu.window = w.active
 		c.mu.Lock()
 		if c.agentKind() == core.SourceCodex && c.server != nil && c.ready {

@@ -167,3 +167,32 @@ func TestClaudeAutoApprovalKeepsNonOperationPrompts(t *testing.T) {
 		t.Fatalf("expected automatic approval for the command and a pending Plan prompt, got %q", responses)
 	}
 }
+func TestApprovalDetailMarkdownAndLiteralArguments(t *testing.T) {
+	rows := promptDetailRows("**Approve**", "echo **literal**", 40)
+	if len(rows) != 2 || rows[0].text != "Approve" || rows[1].text != "echo **literal**" {
+		t.Fatalf("unexpected detail rows: %+v", rows)
+	}
+	rows = promptDetailRows("{\"n\":1234567890123456789,\"s\":\"**literal**\"}", "", 60)
+	if len(rows) != 4 || rows[1].text != "  \"n\": 1234567890123456789," || rows[2].text != "  \"s\": \"**literal**\"" {
+		t.Fatalf("unexpected JSON display: %+v", rows)
+	}
+}
+func TestClaudeApprovalPlanAndWholeCardCopy(t *testing.T) {
+	c := &chat{}
+	var event claudeEvent
+	if err := json.Unmarshal([]byte(`{"request_id":"42","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"# Plan\n**Review**","command":"echo **literal**"}}}`), &event); err != nil {
+		t.Fatal(err)
+	}
+	c.queueClaudePrompt(event, func(map[string]any) {})
+	p := &c.prompts[0]
+	if !p.approval || p.question().Question != "# Plan\n**Review**" || !strings.Contains(p.detail, "echo **literal**") {
+		t.Fatal("Claude plan should be Markdown and command should be literal")
+	}
+	text := p.approvalText("Claude")
+	if !strings.Contains(text, "# Plan\n**Review**") || !strings.Contains(text, "echo **literal**") || !strings.Contains(text, p.question().Options[1].Label) {
+		t.Fatal("full card copy should include source text, arguments and choices")
+	}
+	if len(event.Request.Input) != 2 {
+		t.Fatal("approval rendering changed tool input")
+	}
+}

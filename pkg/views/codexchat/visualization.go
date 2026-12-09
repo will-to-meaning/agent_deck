@@ -34,6 +34,7 @@ type transcriptRow struct {
 }
 
 type transcriptMessage struct {
+	approval      bool
 	key, id, text string
 }
 

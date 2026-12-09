@@ -148,32 +148,65 @@ func brailleDots(count int, mirror bool) rune {
 	return mask
 }
 
+func quotaCountdown(reset int64, now time.Time) string {
+	if reset <= 0 {
+		return ""
+	}
+	seconds := reset - now.Unix()
+	if seconds <= 0 {
+		return local("awaiting reset", "等待刷新")
+	}
+	days, hours, minutes := seconds/86400, seconds/3600%24, seconds/60%60
+	switch {
+	case days > 0:
+		return fmt.Sprintf(local("resets in %dd %dh", "%d天%d小时后重置"), days, hours)
+	case hours > 0:
+		return fmt.Sprintf(local("resets in %dh %dm", "%d小时%d分钟后重置"), hours, minutes)
+	case minutes > 0:
+		return fmt.Sprintf(local("resets in %dm", "%d分钟后重置"), minutes)
+	default:
+		return local("resets in <1m", "不到1分钟后重置")
+	}
+}
+
 func (v *workspaceView) renderQuotaBar(x, y, available int, now time.Time, style tcell.Style) int {
 	b := v.quotaBar
 	if b.source == nil || available < 15 {
 		return x
 	}
-	label := local("Codex left —", "Codex 剩余 —")
+	label := local("Quota", "额度")
+	percent := "—"
+	reset := ""
 	if !b.quota.readAt.IsZero() {
-		window := ""
 		switch {
+		case b.quota.minutes == 7*1440:
+			label = local("Weekly", "周额度")
 		case b.quota.minutes > 0 && b.quota.minutes%1440 == 0:
-			window = fmt.Sprintf("%dd ", b.quota.minutes/1440)
+			label = fmt.Sprintf(local("%dd", "%d天"), b.quota.minutes/1440)
 		case b.quota.minutes > 0 && b.quota.minutes%60 == 0:
-			window = fmt.Sprintf("%dh ", b.quota.minutes/60)
+			label = fmt.Sprintf(local("%dh", "%d小时"), b.quota.minutes/60)
 		}
-		label = fmt.Sprintf(local("Codex %sleft %g%%", "Codex %s剩余 %g%%"), window, math.Round(b.quota.remaining*10)/10)
+		percent = fmt.Sprintf("%g%%", math.Round(b.quota.remaining*10)/10)
 		if now.Sub(b.quota.readAt) >= 3*codexQuotaInterval {
-			label += local(" (old)", "（旧）")
+			percent += "~"
 		}
+		reset = quotaCountdown(b.quota.reset, now)
 	}
-	labelWidth := textwidth.StringWidth(label)
-	if labelWidth+3 > available {
+	left := x + textwidth.StringWidth(label) + 1
+	room := available - (left - x) - textwidth.StringWidth(percent) - 3
+	if room < 1 {
 		return x
 	}
+	columns := min(13, room)
+	if reset != "" {
+		spare := room - textwidth.StringWidth(reset) - 3
+		if spare >= 4 {
+			columns = min(columns, spare)
+		} else {
+			reset = ""
+		}
+	}
 	textwidth.Draw(v.screen, x, y, label, style)
-	left := x + labelWidth + 1
-	columns := min(13, available-labelWidth-3)
 	capacity := min(100, columns*8)
 	displayed := b.to
 	if b.animating(now) {
@@ -193,7 +226,12 @@ func (v *workspaceView) renderQuotaBar(x, y, available int, now time.Time, style
 		!v.selection.held && v.selection.menu().bounds.width == 0 {
 		v.drawQuotaFlights(b, left, y, capacity, now)
 	}
-	return left + columns + 2
+	tail := percent
+	if reset != "" {
+		tail += " · " + reset
+	}
+	textwidth.Draw(v.screen, left+columns+1, y, tail, style)
+	return left + columns + 1 + textwidth.StringWidth(tail) + 2
 }
 
 func (v *workspaceView) drawQuotaFlights(b workspaceQuotaBar, x, y, capacity int, now time.Time) {
