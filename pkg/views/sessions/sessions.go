@@ -38,6 +38,8 @@ type SessionsView struct {
 	searchQuery       string
 	filterIndex       int // 0=All 1=Today 2=Week 3=Month
 	displayedSessions []historySession
+	historyCounts     map[string]int
+	historyRows       []historyListRow
 	agentFilter       int
 	marked            map[sessionKey]bool
 	workspaceNotice   string
@@ -219,6 +221,9 @@ func (v *SessionsView) renderSessionList() {
 		v.scrollOffset = v.selectedIdx - maxVisible + 1
 	}
 
+	if v.src == nil {
+		v.historyRows = v.historyViewport(maxVisible)
+	}
 	open := make(map[core.Source]map[string]bool)
 	for row := 0; row < maxVisible; row++ {
 		// while closing a gap, rows below it still show the session above
@@ -229,6 +234,18 @@ func (v *SessionsView) renderSessionList() {
 			}
 			if row > v.gapAt {
 				i--
+			}
+		}
+		if v.src == nil {
+			slot := i - v.scrollOffset
+			if slot >= len(v.historyRows) {
+				break
+			}
+			entry := v.historyRows[slot]
+			i = entry.index
+			if entry.heading {
+				v.renderProjectHeading(i, startY+row)
+				continue
 			}
 		}
 		if i >= len(v.displayedSessions) {
@@ -257,7 +274,7 @@ func (v *SessionsView) renderSessionList() {
 			v.drawText(startX-1, y, "●", v.st(tcell.StyleDefault.Foreground(tcell.ColorLightGreen)))
 		}
 		if v.src == nil {
-			v.renderHistoryRow(i, row, y, session, style)
+			v.renderHistoryRow(i, y, session, style)
 			continue
 		}
 
@@ -730,6 +747,10 @@ func (v *SessionsView) rebuildDisplay() {
 	}
 	if v.src == nil {
 		result = groupHistory(result)
+		v.historyCounts = make(map[string]int)
+		for _, s := range result {
+			v.historyCounts[core.ProjectKey(s.ProjectPath)]++
+		}
 	}
 	v.displayedSessions = result
 	v.selectedIdx = 0
@@ -790,7 +811,7 @@ func (v *SessionsView) removeSession(session historySession, op func(core.Sessio
 	delete(v.marked, session.key())
 
 	v.Render() // the list as it was, without any dialog on top
-	gap := v.selectedIdx - v.scrollOffset
+	gap := v.selectedRowY() - listStartY
 	v.animateShot(v.selectedRowY())
 
 	for i, s := range v.sessions {

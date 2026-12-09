@@ -8,6 +8,13 @@ const listStartY = 7
 
 // selectedRowY is the screen row of the selected session after a render.
 func (v *SessionsView) selectedRowY() int {
+	if v.src == nil {
+		for row, r := range v.historyRows {
+			if !r.heading && r.index == v.selectedIdx {
+				return listStartY + row
+			}
+		}
+	}
 	return listStartY + v.selectedIdx - v.scrollOffset
 }
 
@@ -22,5 +29,8 @@ func (v *SessionsView) animateSlide(gap int) {
 
 // listRows is how many sessions the list shows at the current size.
 func (v *SessionsView) listRows() int {
+	if v.src == nil {
+		return len(v.historyViewport(maxListRows(v.height)))
+	}
 	return min(maxListRows(v.height), len(v.displayedSessions)-v.scrollOffset)
 }

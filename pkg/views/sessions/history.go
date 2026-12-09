@@ -1,6 +1,8 @@
 package sessions
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -70,8 +72,7 @@ func groupHistory(records []historySession) []historySession {
 const historyAgentWidth = 13
 
 func (v *SessionsView) historyColumns() (agentX, promptX, timeX int) {
-	projectWidth := min(47, max((v.width-28)/2, 10))
-	agentX = tableX + projectWidth + 1
+	agentX = tableX + 5
 	promptX = agentX + historyAgentWidth
 	timeX = v.width - 16
 	if timeX-promptX < 16 {
@@ -83,7 +84,7 @@ func (v *SessionsView) historyColumns() (agentX, promptX, timeX int) {
 func (v *SessionsView) renderHistoryHeader(y int) {
 	agentX, promptX, timeX := v.historyColumns()
 	style := v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan).Bold(true))
-	v.drawText(tableX, y, (i18n.Text{En: "Project", Zh: "项目"}).Get(), style)
+
 	v.drawText(agentX, y, "Agent", style)
 	v.drawText(promptX, y, textwidth.Truncate(i18n.HeaderFirstPrompt.Get(), timeX-promptX), style)
 	if timeX < v.width-2 {
@@ -91,18 +92,82 @@ func (v *SessionsView) renderHistoryHeader(y int) {
 	}
 }
 
-func (v *SessionsView) renderHistoryRow(index, row, y int, record historySession, style tcell.Style) {
-	agentX, promptX, timeX := v.historyColumns()
-	project := "└"
-	if row == 0 || index == 0 ||
-		core.ProjectKey(record.ProjectPath) != core.ProjectKey(v.displayedSessions[index-1].ProjectPath) {
-		project = sessionPath(record.Session)
-		if project == "" {
-			project = (i18n.Text{En: "Unknown project", Zh: "未知项目"}).Get()
-		}
+type historyListRow struct {
+	index   int
+	heading bool
+}
+
+func (v *SessionsView) sameProject(i, j int) bool {
+	return core.ProjectKey(v.displayedSessions[i].ProjectPath) == core.ProjectKey(v.displayedSessions[j].ProjectPath)
+}
+
+// Offset and selection are session indices. Physical rows also include group headings.
+func (v *SessionsView) historyViewport(limit int) []historyListRow {
+	if limit <= 0 || len(v.displayedSessions) == 0 {
+		return nil
 	}
-	projectWidth := agentX - tableX - 1
-	v.drawText(tableX, y, textwidth.PadRight(shortenProject(project, projectWidth), projectWidth)+" ", style)
+	if limit == 1 {
+		v.scrollOffset = v.selectedIdx
+		return []historyListRow{{index: v.selectedIdx}}
+	}
+	start := v.selectedIdx
+	used := 2
+	for start > v.scrollOffset {
+		cost := 1
+		if !v.sameProject(start-1, start) {
+			cost++
+		}
+		if used+cost > limit {
+			break
+		}
+		used += cost
+		start--
+	}
+	v.scrollOffset = start
+	var rows []historyListRow
+	for i := start; i < len(v.displayedSessions) && len(rows) < limit; i++ {
+		if i == start || !v.sameProject(i-1, i) {
+			if limit-len(rows) < 2 {
+				break
+			}
+			rows = append(rows, historyListRow{index: i, heading: true})
+		}
+		rows = append(rows, historyListRow{index: i})
+	}
+	return rows
+}
+
+func (v *SessionsView) renderProjectHeading(i, y int) {
+	record := v.displayedSessions[i]
+	path := sessionPath(record.Session)
+	name := filepath.Base(record.ProjectPath)
+	if record.ProjectPath == "" {
+		name = (i18n.Text{En: "Unknown project", Zh: "未知项目"}).Get()
+	}
+	count := v.historyCounts[core.ProjectKey(record.ProjectPath)]
+	label := fmt.Sprintf((i18n.Text{En: "%d sessions", Zh: "%d 个会话"}).Get(), count)
+	dim := v.st(tcell.StyleDefault.Foreground(tcell.ColorGray))
+	right := v.width - 2
+	if right-tableX > textwidth.StringWidth(label)+8 {
+		right -= textwidth.StringWidth(label)
+		v.drawText(right, y, label, dim)
+		right -= 2
+	}
+	name = textwidth.Truncate(name, max(0, right-tableX))
+	v.drawText(tableX, y, name, v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan).Bold(true)))
+	x := tableX + textwidth.StringWidth(name) + 2
+	if right-x >= 5 && path != name {
+		v.drawText(x, y, shortenProject(path, right-x), dim)
+	}
+}
+
+func (v *SessionsView) renderHistoryRow(index, y int, record historySession, style tcell.Style) {
+	agentX, promptX, timeX := v.historyColumns()
+	branch := "├───"
+	if index+1 == len(v.displayedSessions) || !v.sameProject(index, index+1) {
+		branch = "└───"
+	}
+	v.drawText(tableX, y, branch, v.st(tcell.StyleDefault.Foreground(tcell.ColorGray)))
 	v.drawText(agentX, y, textwidth.PadRight(record.source.Kind().Label(), historyAgentWidth), style)
 	prompt := strings.Join(strings.Fields(record.FirstPrompt), " ")
 	if prompt == "" {
