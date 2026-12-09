@@ -26,6 +26,7 @@ const (
 
 // sessionAction describes a confirm popup for an action on one session.
 type sessionAction struct {
+	count   int
 	title   i18n.Text
 	warning i18n.Text
 	confirm i18n.Text
@@ -138,6 +139,11 @@ func (v *SessionsView) renderActionDialog(a sessionAction, session core.Session,
 	prompt := strings.Join(strings.Fields(session.FirstPrompt), " ")
 	if prompt == "" {
 		prompt = session.ID
+	}
+
+	if a.count > 1 {
+		prompt = fmt.Sprintf((i18n.Text{En: "Delete all %d marked sessions?", Zh: "删除全部 %d 个已勾选的会话？"}).Get(), a.count)
+		details = nil
 	}
 
 	const pad = 3 // inner horizontal padding

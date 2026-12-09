@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -477,6 +478,8 @@ func (v *SessionsView) handleListEvent(ev *tcell.EventKey) error {
 		return v.handleSearchInput(ev)
 	}
 	switch ev.Key() {
+	case tcell.KeyDelete:
+		v.deleteSelection(false)
 	case tcell.KeyEscape:
 		return fmt.Errorf("back")
 	case tcell.KeyUp:
@@ -541,14 +544,8 @@ func (v *SessionsView) handleListEvent(ev *tcell.EventKey) error {
 			v.moveNext()
 		case 'r', 'R':
 			v.reloadSessions()
-		case 'd': // delete (with confirmation)
-			if len(v.displayedSessions) > 0 && v.selectedIdx < len(v.displayedSessions) {
-				v.deleteSession(v.displayedSessions[v.selectedIdx])
-			}
-		case 'D': // Shift+D: delete immediately, no confirmation
-			if len(v.displayedSessions) > 0 && v.selectedIdx < len(v.displayedSessions) {
-				v.quickDeleteSession(v.displayedSessions[v.selectedIdx])
-			}
+		case 'd', 'D':
+			v.deleteSelection(ev.Rune() == 'D')
 		case 'a', 'A':
 			if len(v.displayedSessions) > 0 && v.selectedIdx < len(v.displayedSessions) {
 				v.archiveSession(v.displayedSessions[v.selectedIdx])
@@ -564,6 +561,12 @@ func (v *SessionsView) handleListEvent(ev *tcell.EventKey) error {
 }
 
 func (v *SessionsView) workspaceSelection() []historySession {
+	selected := v.selectedSessions()
+	clear(v.marked)
+	return selected
+}
+
+func (v *SessionsView) selectedSessions() []historySession {
 	if len(v.marked) == 0 {
 		if v.selectedIdx >= 0 && v.selectedIdx < len(v.displayedSessions) {
 			return []historySession{v.displayedSessions[v.selectedIdx]}
@@ -576,7 +579,6 @@ func (v *SessionsView) workspaceSelection() []historySession {
 			selected = append(selected, session)
 		}
 	}
-	clear(v.marked)
 	return selected
 }
 
@@ -755,6 +757,51 @@ func (v *SessionsView) rebuildDisplay() {
 	v.displayedSessions = result
 	v.selectedIdx = 0
 	v.scrollOffset = 0
+}
+
+func (v *SessionsView) deleteSelection(quick bool) {
+	targets := v.selectedSessions()
+	if len(targets) == 0 {
+		return
+	}
+	if len(v.marked) == 0 {
+		if quick {
+			v.quickDeleteSession(targets[0])
+		} else {
+			v.deleteSession(targets[0])
+		}
+		return
+	}
+	if !quick {
+		action := deleteAction
+		action.count = len(targets)
+		if !v.confirmAction(action, targets[0].Session) {
+			return
+		}
+	}
+	idx := v.selectedIdx
+	deleted := map[sessionKey]bool{}
+	var failures []string
+	for _, s := range targets {
+		var problem string
+		if !s.source.CanDelete() {
+			problem = i18n.MsgDeleteUnsupported.Get()
+		} else if err := s.source.DeleteSession(s.Session); err != nil {
+			problem = err.Error()
+		}
+		if problem != "" {
+			failures = append(failures, s.ID+": "+problem)
+			continue
+		}
+		deleted[s.key()] = true
+		delete(v.marked, s.key())
+	}
+	v.sessions = slices.DeleteFunc(v.sessions, func(s historySession) bool { return deleted[s.key()] })
+	v.rebuildDisplay()
+	v.selectedIdx = max(0, min(idx, len(v.displayedSessions)-1))
+	if len(failures) > 0 {
+		v.showResultBox(fmt.Sprintf("%s (%d/%d): %s", i18n.DeleteDlgFailed.Get(), len(failures), len(targets), failures[0]), tcell.ColorRed, 0)
+	}
 }
 
 // deleteSession deletes a session after the user confirms in a dialog. The
