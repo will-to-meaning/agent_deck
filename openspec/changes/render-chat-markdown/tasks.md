@@ -1,0 +1,4 @@
+- [x] Render supported Markdown and retain offsets for chat animations.
+- [x] Verify formatting, wrapping and literal code.
+- [x] Update VERSION.
+- [x] Update CHANGELOG.md.

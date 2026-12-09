@@ -305,9 +305,9 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 			}
 			if ok {
 				closing = c.usageExit != nil && c.usageExit.Question == u.Question
-				for _, text := range wrap(u.label(u.Ended), max(1, width-4)) {
-					lines = append(lines, transcriptRow{x: max(0, width-4-textwidth.StringWidth(text)), text: text, style: chartDim})
-				}
+				wrapSourceRows(u.label(u.Ended), max(1, width-4), func(text string, offset int, _ bool) {
+					lines = append(lines, transcriptRow{x: max(0, width-4-textwidth.StringWidth(text)), text: text, textOffset: offset, style: chartDim})
+				})
 			}
 		}
 
@@ -367,7 +367,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 			}
 		}
 	}
-	targets := map[string]transcriptPoint{}
+	targets := map[int]transcriptPoint{}
 	for i := end - 1; i >= c.scroll; i-- {
 		row := rows[i]
 		if row.spacer || row.message == nil && i == c.scroll {
@@ -387,18 +387,29 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		x := 2 + row.x
 		if row.receipt {
 			for _, f := range fields {
-				idx := strings.Index(row.text, f.final)
-				if idx >= 0 {
-					offset := 0
-					if f.text != f.final && strings.HasSuffix(f.final, " "+f.text) {
-						offset = len(f.final) - len(f.text)
-					}
-					targets[f.final] = transcriptPoint{x + textwidth.StringWidth(row.text[:idx]) + offset, y}
+				idx := f.receiptOffset - row.textOffset
+				if idx >= 0 && idx < len(row.text) {
+					targets[f.receiptOffset] = transcriptPoint{x + textwidth.StringWidth(row.text[:idx]), y}
 				}
+
 			}
 			continue
 		}
-		if row.sending && row.source != "" {
+		if len(row.markdown) > 0 {
+			_, bg, _ := row.style.Decompose()
+			for _, run := range row.markdown {
+				style := run.style.Background(bg)
+				if row.sending {
+					c.drawDraftTransfer(x, y, width-x-2, run.text, run.offset-row.draftOffset, style, transfer, transferFrame, false)
+				} else if len(row.reveals) > 0 {
+					c.drawRevealingText(x, y, width-x-2, transcriptRow{source: run.text, textOffset: run.offset, style: style}, row.reveals, pane.transcriptFrameAt)
+				} else {
+					c.draw(x, y, width-x-2, run.text, style)
+				}
+				x += textwidth.StringWidth(run.text)
+			}
+			x = 2 + row.x
+		} else if row.sending && row.source != "" {
 			c.drawDraftTransfer(x, y, width-x-2, row.source, row.textOffset-row.draftOffset, row.style, transfer, transferFrame, false)
 		} else if len(row.reveals) > 0 && row.source != "" {
 			c.drawRevealingText(x, y, width-x-2, row.transcriptRow, row.reveals, pane.transcriptFrameAt)
@@ -411,7 +422,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	}
 	if fade > 0 && appearance["usage"] != "hide" && c.scroll == 0 {
 		for _, f := range fields {
-			dest, ok := targets[f.final]
+			dest, ok := targets[f.receiptOffset]
 			if !ok {
 				dest = transcriptPoint{f.x, top}
 			}

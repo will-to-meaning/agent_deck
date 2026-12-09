@@ -14,6 +14,7 @@ import (
 
 type questionUsage struct {
 	Question              string
+	Fast                  *bool  `json:",omitempty"`
 	Model                 string `json:",omitempty"`
 	Started               time.Time
 	Ended                 time.Time
@@ -28,9 +29,9 @@ func (u questionUsage) label(now time.Time) string {
 		now = u.Ended
 	}
 	elapsed := max(time.Duration(0), now.Sub(u.Started)).Truncate(time.Second)
-	tokens := "IN — · OUT —"
+	tokens := "— · —"
 	if u.Reported {
-		tokens = fmt.Sprintf("IN %s · OUT %s", compactTokens(u.Input), compactTokens(u.Output))
+		tokens = fmt.Sprintf("%s · %s", compactTokens(u.Input), compactTokens(u.Output))
 	}
 	result := elapsed.String() + " · " + tokens
 	if u.Retries > 0 {
@@ -39,11 +40,32 @@ func (u questionUsage) label(now time.Time) string {
 	if !u.Ended.IsZero() && u.Model != "" {
 		result += " · " + u.Model
 	}
+	if !u.Ended.IsZero() && u.Fast != nil {
+		result += " · " + fastLabel(u.Fast)
+	}
 	return result
 }
 
+func fastLabel(fast *bool) string {
+	if fast == nil {
+		return "Fast ?"
+	}
+	if *fast {
+		return "Fast ON"
+	}
+	return "Fast OFF"
+}
+
+func (c *chat) fastSetting() *bool {
+	if c.agentKind() == core.SourceClaude && c.slashTier == "" || c.agentKind() == core.SourceCodex && !c.ready && c.slashTier == "" {
+		return nil
+	}
+	fast := c.slashTier == "fast" || c.slashTier == "priority"
+	return &fast
+}
+
 func (c *chat) beginUsage(question string) {
-	u := &questionUsage{Started: time.Now(), Question: question, Model: c.model}
+	u := &questionUsage{Started: time.Now(), Question: question, Model: c.model, Fast: c.fastSetting()}
 	if n := len(c.chart.samples); n > 0 {
 		last := c.chart.samples[n-1]
 		u.baseInput, u.baseOutput = last.Input, last.Output

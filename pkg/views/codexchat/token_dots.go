@@ -52,6 +52,9 @@ func (c *chat) drawTokenTotals(y, width int, heading string, sample core.CodexTo
 	}
 	if size := textwidth.StringWidth(totalLabel); size <= spaceRight {
 		c.draw(width-2-size, y, size, totalLabel, baseStyle.Foreground(totalColor))
+		if heading != "" && textwidth.StringWidth(heading) > inX-3 {
+			heading = string([]rune(heading)[0]) + " " + fastLabel(c.fastSetting())
+		}
 		c.draw(2, y, inX-3, heading, chartDim.Bold(true))
 	} else {
 		c.draw(max(2, inX-1-size), y, spaceLeft, totalLabel, baseStyle.Foreground(totalColor))

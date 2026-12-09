@@ -25,10 +25,11 @@ type claudeContent struct {
 }
 
 type claudeUsage struct {
-	Input      int64 `json:"input_tokens"`
-	Output     int64 `json:"output_tokens"`
-	CacheRead  int64 `json:"cache_read_input_tokens"`
-	CacheWrite int64 `json:"cache_creation_input_tokens"`
+	Speed      string `json:"speed"`
+	Input      int64  `json:"input_tokens"`
+	Output     int64  `json:"output_tokens"`
+	CacheRead  int64  `json:"cache_read_input_tokens"`
+	CacheWrite int64  `json:"cache_creation_input_tokens"`
 }
 
 type claudeEvent struct {
@@ -193,6 +194,7 @@ func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 	message := claudeInput(input, references)
 	c.appendClaudeMessage(prefix+"user", "user", message, userID)
 	c.codexResponding = false
+	c.slashTier = ""
 	c.beginUsage(userID)
 	c.beginMode()
 	c.scroll, c.working = 0, true
@@ -389,7 +391,20 @@ type claudeTurn struct {
 	finished, replied bool
 }
 
+func (c *chat) recordClaudeSpeed(speed string) {
+	if speed != "fast" && speed != "standard" {
+		return
+	}
+	c.slashTier = speed
+	if c.liveUsage != nil {
+		c.liveUsage.Fast = c.fastSetting()
+	}
+}
+
 func (t *claudeTurn) observeUsage(c *chat, id string, value *claudeUsage) {
+	if value != nil {
+		c.recordClaudeSpeed(value.Speed)
+	}
 	u := c.liveUsage
 	if u == nil || value == nil || id == "" {
 		return
@@ -536,6 +551,7 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 				c.notice = local("A Claude Code tool call was declined.", "Claude Code 工具调用被拒绝。")
 			}
 		}
+		c.recordClaudeSpeed(event.Usage.Speed)
 		input := event.Usage.Input + event.Usage.CacheRead + event.Usage.CacheWrite
 		output := event.Usage.Output
 		if u := c.liveUsage; u != nil {

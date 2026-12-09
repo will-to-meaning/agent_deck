@@ -159,8 +159,9 @@ func (c *chat) thinkingRows() int {
 }
 
 type usageField struct {
-	text, final string
-	x, y        int
+	text, final   string
+	x, y          int
+	receiptOffset int
 }
 
 func (c *chat) drawThinking(x, y, width, rows int, pane *paneScreen, u *questionUsage, fade float64) []usageField {
@@ -211,7 +212,7 @@ func (c *chat) drawThinking(x, y, width, rows int, pane *paneScreen, u *question
 		seconds := int64(elapsed / time.Second)
 		clock := fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
 		cx := middle(y-1, clock)
-		fields = append(fields, usageField{clock, elapsed.String(), cx, y - 1})
+		fields = append(fields, usageField{clock, elapsed.String(), cx, y - 1, 0})
 		if min(l-x-1, x+width-2-r) > 0 && (u.Input > 0 || u.Output > 0) {
 			for row := y - rows + 1; row <= y; row++ {
 				c.draw(l, row, 1, "│", chartDim)
@@ -221,14 +222,14 @@ func (c *chat) drawThinking(x, y, width, rows int, pane *paneScreen, u *question
 		c.drawTokenMeter(y, x, x+width-1, l, r, core.CodexTokenSample{Input: u.Input, Output: u.Output}, &c.thinkingDots)
 		if u.Reported {
 			in, out := compactTokens(u.Input), compactTokens(u.Output)
-			ix := l - 4 - len(in)
+			ix := l - 1 - len(in)
 			if ix >= x {
-				c.draw(ix, y-1, l-ix, in+" IN", baseStyle.Foreground(inputColor))
-				fields = append(fields, usageField{in, "IN " + in, ix, y - 1})
+				c.draw(ix, y-1, l-ix, in, baseStyle.Foreground(inputColor))
+				fields = append(fields, usageField{in, in, ix, y - 1, len(elapsed.String() + " · ")})
 			}
-			if r+5+len(out) <= x+width {
-				c.draw(r+2, y-1, x+width-r-2, "OUT "+out, baseStyle.Foreground(outputColor))
-				fields = append(fields, usageField{out, "OUT " + out, r + 6, y - 1})
+			if r+2+len(out) <= x+width {
+				c.draw(r+2, y-1, x+width-r-2, out, baseStyle.Foreground(outputColor))
+				fields = append(fields, usageField{out, out, r + 2, y - 1, len(elapsed.String() + " · " + in + " · ")})
 			}
 		}
 	}

@@ -101,6 +101,7 @@ func (c *chat) drawTokenChart(y, rows, width int, expanded, showDots bool) int {
 	if !expanded {
 		heading = local("▸ TOKENS [F3]", "▸ Token 用量 [F3]")
 	}
+	heading = strings.Replace(heading, " [F3]", " · "+fastLabel(c.fastSetting())+" [F3]", 1)
 	if !c.hasTokenUsage() {
 		c.draw(2, y, width-4, heading, chartDim.Bold(true))
 		x := 4 + textwidth.StringWidth(heading)

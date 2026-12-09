@@ -115,7 +115,7 @@ func (v *workspaceView) runDraftMenuAction(action transcriptAction) {
 	}
 	v.clearMouseSelection()
 	if action == transcriptPaste {
-		paste.edit = s.draftEdit
+		paste.edit = s.pasteEdit
 		v.pasteFromClipboard(paste)
 	} else {
 		s.draftEdit.replace(s.pane, "")

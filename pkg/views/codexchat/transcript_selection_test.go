@@ -115,14 +115,14 @@ func TestRightClickDraftOffersEditingActions(t *testing.T) {
 	}
 	// Simulate the terminal's reply without modifying the system clipboard.
 	pasteTarget := v.pasteDestination()
-	pasteTarget.edit = v.selection.draftEdit
+	pasteTarget.edit = v.selection.pasteEdit
 	v.clipboardPaste = pasteTarget
 	v.clipboardDeadline = time.Now().Add(time.Second)
 	if err := v.HandleEvent(tcell.NewEventClipboard([]byte("粘贴\r\n"))); err != nil {
 		t.Fatal(err)
 	}
-	if string(active.draft) != "粘贴\n" || active.cursor != 3 || string(inactive.draft) != "other" {
-		t.Fatalf("paste should replace the active draft, got %q at %d", string(active.draft), active.cursor)
+	if string(active.draft) != "first\n粘贴\nlast" || active.cursor != 9 || string(inactive.draft) != "other" {
+		t.Fatalf("paste should insert at the cursor and preserve both sides, got %q at %d", string(active.draft), active.cursor)
 	}
 	if err := v.Render(); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestDraftDragCopiesOnlyTheSelectedSourceText(t *testing.T) {
 		t.Fatalf("the draft menu's Copy should use the selection and leave the draft intact, got %q", v.selection.text)
 	}
 
-	edit := v.selection.draftEdit
+	edit := v.selection.pasteEdit
 	paste := &draftPaste{target: c, edit: edit}
 	paste.insert("")
 	if string(c.draft) != draft {

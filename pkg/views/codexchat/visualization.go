@@ -21,6 +21,7 @@ type visualizationPage struct {
 }
 
 type transcriptRow struct {
+	markdown     []markdownRun
 	x            int
 	text         string
 	style        tcell.Style
@@ -188,6 +189,10 @@ func (c *chat) transcriptRows(entry item, width int) []transcriptRow {
 	}
 	var rows []transcriptRow
 	appendText := func(text string, offset int) {
+		if strings.ContainsAny(text, "#*`_~>+-") {
+			rows = append(rows, markdownRows(text, offset, bodyWidth, style)...)
+			return
+		}
 		wrapSourceRows(text, bodyWidth, func(line string, start int, continuation bool) {
 			rows = append(rows, transcriptRow{text: cleanLine(line), style: style, continuation: continuation,
 				source: line, textOffset: offset + start})
@@ -203,7 +208,18 @@ func (c *chat) transcriptRows(entry item, width int) []transcriptRow {
 		}
 	}
 	var consumed int
-	for _, match := range visualizationMarkup.FindAllStringSubmatchIndex(message, -1) {
+	matches := visualizationMarkup.FindAllStringSubmatchIndex(message, -1)
+	var literal [][2]int
+	if len(matches) > 0 {
+		literal = markdownCodeRanges(message)
+	}
+	for _, match := range matches {
+		for len(literal) > 0 && literal[0][1] <= match[0] {
+			literal = literal[1:]
+		}
+		if len(literal) > 0 && literal[0][0] <= match[0] {
+			continue
+		}
 		var page visualizationPage
 		if match[2] >= 0 {
 			if json.Unmarshal([]byte(message[match[2]:match[3]]), &page) != nil {

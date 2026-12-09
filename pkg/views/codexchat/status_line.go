@@ -1,6 +1,7 @@
 package codexchat
 
 import (
+	"github.com/kira-peter/agent_deck/pkg/core"
 	"path/filepath"
 	"time"
 
@@ -122,13 +123,35 @@ func (c *chat) renderStatusLine(width int) {
 	if c.autoApprove {
 		settings += local(" / Auto-approve", " / 自动同意")
 	}
+	available := max(0, width-badgeEnd-2)
 	if c.model != "" {
-		settings += " / " + c.model
-	}
-	if c.pendingModel != "" && c.pendingModel != c.model {
+		tier := c.slashTier
+		if tier == "" {
+			tier = "?"
+			if c.agentKind() == core.SourceCodex && c.ready {
+				tier = "default"
+			}
+		}
+		speed := "Fast " + tier
+		model := c.model
+		if c.pendingModel != "" && c.pendingModel != c.model {
+			model += " → " + c.pendingModel
+		}
+		full := settings + " / " + model + " · " + speed
+		if textwidth.StringWidth(full) <= available {
+			settings = full
+		} else {
+			modelRoom := available - textwidth.StringWidth(speed) - 3
+			if modelRoom >= 4 {
+				settings = textwidth.Truncate(model, modelRoom) + " · " + speed
+			} else {
+				settings = speed
+			}
+		}
+	} else if c.pendingModel != "" {
 		settings += " → " + c.pendingModel
 	}
-	settings = textwidth.Truncate(settings, width-badgeEnd-2)
+	settings = textwidth.Truncate(settings, available)
 	textwidth.Draw(c.screen, width-1-textwidth.StringWidth(settings), 1, settings, rowStyle.Foreground(inkColor(ink.Muted)).Bold(true))
 	statusColor := status.color
 	if status.mark == '●' && pane != nil && !pane.statusFrameAt.IsZero() {

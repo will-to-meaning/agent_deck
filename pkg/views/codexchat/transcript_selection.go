@@ -51,6 +51,7 @@ type transcriptSelection struct {
 	pressed       transcriptAction
 	draft         bool
 	draftEdit     *draftEdit
+	pasteEdit     *draftEdit
 }
 
 func (s transcriptSelection) limits() (transcriptPoint, transcriptPoint) {
@@ -334,12 +335,17 @@ func (v *workspaceView) openDraftMenuAt(point transcriptPoint, hit workspacePane
 	} else {
 		s.dragged = false
 	}
+	pasteEdit := edit
+	if !s.dragged {
+		cursor := hit.pane.cursor
+		pasteEdit = &draftEdit{draftLine: draftLine{cursor, cursor}, original: edit.original}
+	}
 	text := string(draft[edit.start:edit.end])
 	hit.pane.mu.Unlock()
 	if !s.dragged {
 		s = transcriptSelection{pane: hit.pane, bounds: hit.paneBounds, draft: true}
 	}
-	s.text, s.draftEdit = text, edit
+	s.text, s.draftEdit, s.pasteEdit = text, edit, pasteEdit
 	s.menuAt, s.pressed = point, transcriptNoAction
 	v.selection = s
 	v.selection.glyphs = v.transcriptCopyGlyphs()
