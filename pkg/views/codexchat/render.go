@@ -289,7 +289,15 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		if entry.isToolCall() && !c.showToolCalls {
 			continue
 		}
-		lines := c.transcriptRows(entry, width-4)
+		lines := c.transcriptRows(entry, fullWidth-4)
+		if entry.Type == "userMessage" && len(lines) > 0 && lines[0].bubble != nil {
+			frame := lines[0].bubble
+			shift := min(fullWidth-width, frame.x)
+			frame.x -= shift
+			for j := range lines {
+				lines[j].x -= shift
+			}
+		}
 		message := newTranscriptMessage(entry, lines)
 		bodyLines := len(lines)
 		closing := false
@@ -305,7 +313,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 			}
 			if ok {
 				closing = c.usageExit != nil && c.usageExit.Question == u.Question
-				wrapSourceRows(u.label(u.Ended), max(1, width-4), func(text string, offset int, _ bool) {
+				wrapSourceRows(u.label(u.Ended), max(1, fullWidth-4), func(text string, offset int, _ bool) {
 					lines = append(lines, transcriptRow{x: max(0, width-4-textwidth.StringWidth(text)), text: text, textOffset: offset, style: chartDim})
 				})
 			}
@@ -313,7 +321,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 
 		sending, draftOffset := false, 0
 		if transfer != nil && transfer.itemID != "" && transfer.itemID == entry.ID {
-			_, text, _ := c.formatItem(entry, width-4)
+			_, text, _ := c.formatItem(entry, fullWidth-4)
 			sending = strings.HasSuffix(text, transfer.text)
 			draftOffset = len(text) - len(transfer.text)
 		}
@@ -400,24 +408,43 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 			for _, run := range row.markdown {
 				style := run.style.Background(bg)
 				if row.sending {
-					c.drawDraftTransfer(x, y, width-x-2, run.text, run.offset-row.draftOffset, style, transfer, transferFrame, false)
+					c.drawDraftTransfer(x, y, fullWidth-x-2, run.text, run.offset-row.draftOffset, style, transfer, transferFrame, false)
 				} else if len(row.reveals) > 0 {
-					c.drawRevealingText(x, y, width-x-2, transcriptRow{source: run.text, textOffset: run.offset, style: style}, row.reveals, pane.transcriptFrameAt)
+					c.drawRevealingText(x, y, fullWidth-x-2, transcriptRow{source: run.text, textOffset: run.offset, style: style}, row.reveals, pane.transcriptFrameAt)
 				} else {
-					c.draw(x, y, width-x-2, run.text, style)
+					c.draw(x, y, fullWidth-x-2, run.text, style)
 				}
 				x += textwidth.StringWidth(run.text)
 			}
 			x = 2 + row.x
 		} else if row.sending && row.source != "" {
-			c.drawDraftTransfer(x, y, width-x-2, row.source, row.textOffset-row.draftOffset, row.style, transfer, transferFrame, false)
+			c.drawDraftTransfer(x, y, fullWidth-x-2, row.source, row.textOffset-row.draftOffset, row.style, transfer, transferFrame, false)
 		} else if len(row.reveals) > 0 && row.source != "" {
-			c.drawRevealingText(x, y, width-x-2, row.transcriptRow, row.reveals, pane.transcriptFrameAt)
+			c.drawRevealingText(x, y, fullWidth-x-2, row.transcriptRow, row.reveals, pane.transcriptFrameAt)
 		} else {
-			c.draw(x, y, width-x-2, row.text, row.style)
+			c.draw(x, y, fullWidth-x-2, row.text, row.style)
 		}
 		if row.message != nil && pane != nil && pane.addTranscriptRow != nil && pane.contains(x, y) {
-			pane.addTranscriptRow(pane.x+x, pane.y+y, row.transcriptRow, row.message)
+			hit := row.transcriptRow
+			if width < fullWidth {
+				if x >= width {
+					continue
+				}
+				used := 0
+				for index, glyph := range hit.text {
+					used += textwidth.StringWidth(string(glyph))
+					if used > width-x {
+						hit.text = hit.text[:index]
+						break
+					}
+				}
+				if hit.bubble != nil {
+					frame := *hit.bubble
+					frame.width = min(frame.width, width-2-frame.x)
+					hit.bubble = &frame
+				}
+			}
+			pane.addTranscriptRow(pane.x+x, pane.y+y, hit, row.message)
 		}
 	}
 	if fade > 0 && appearance["usage"] != "hide" && c.scroll == 0 {
@@ -439,6 +466,10 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 		}
 	}
 	if pane != nil && width < fullWidth {
+		for y := top; y < transcriptBottom; y++ {
+			clearTranscriptWideOverlap(c.screen, width, y)
+			paintRow(c.screen, width, y, fullWidth-width, baseStyle)
+		}
 		c.drawHistoryTimeline(pane, top, transcriptBottom, width, fullWidth, appearance["clock"], historyDays, historyRows)
 	}
 }
