@@ -244,6 +244,17 @@ func (v *workspaceView) handleTranscriptMouse(event *tcell.EventMouse) transcrip
 	s.held, s.end = false, point
 	s.dragged = s.dragged || s.start != point
 	if !s.dragged {
+		if msg := s.message; msg != nil && msg.approvalRow && s.pane != nil {
+			c := s.pane
+			c.mu.Lock()
+			if c.approvalOpen == nil {
+				c.approvalOpen = map[string]bool{}
+			}
+			c.approvalOpen[msg.key] = !c.approvalExpanded(msg.key)
+			c.mu.Unlock()
+			*s = transcriptSelection{}
+			return transcriptNoAction
+		}
 		*s = transcriptSelection{}
 		v.openVisualizationAt(x, y)
 		return transcriptNoAction

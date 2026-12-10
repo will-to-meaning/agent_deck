@@ -347,8 +347,12 @@ func (cd *ClaudeDir) GetEncodedProjectSessions(encodedName string) ([]Session, e
 					session.Modified = t
 				}
 			}
-			if info, err := os.Stat(si.FullPath); err == nil {
-				session.Size = info.Size()
+			if session.FilePath == "" && filepath.Base(si.SessionID) == si.SessionID {
+				session.FilePath = filepath.Join(projectPath, si.SessionID+".jsonl")
+			}
+			if detail, err := cd.parseJsonlSession(session.FilePath, projectPath, encodedName); err == nil {
+				session.Size, session.Tokens, session.LastMessage = detail.Size, detail.Tokens, detail.LastMessage
+				session.Model, session.Mode = detail.Model, detail.Mode
 			}
 			sessionDir := filepath.Join(projectPath, si.SessionID)
 			if _, err := os.Stat(filepath.Join(sessionDir, "subagents")); err == nil {
@@ -416,18 +420,23 @@ func (cd *ClaudeDir) parseJsonlSession(filePath, projectPath, encodedName string
 	scanner.Buffer(make([]byte, 2*1024*1024), 2*1024*1024)
 
 	type rawLine struct {
-		Type      string `json:"type"`
-		SessionID string `json:"sessionId"`
-		Timestamp string `json:"timestamp"`
-		GitBranch string `json:"gitBranch"`
-		CWD       string `json:"cwd"`
-		Message   struct {
+		Type           string `json:"type"`
+		SessionID      string `json:"sessionId"`
+		Timestamp      string `json:"timestamp"`
+		GitBranch      string `json:"gitBranch"`
+		CWD            string `json:"cwd"`
+		PermissionMode string `json:"permissionMode"`
+		Message        struct {
+			ID      string
+			Usage   *usageTokens
+			Model   string
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
 
 	firstUserSeen := false
+	byID := make(map[string]int64)
 	for scanner.Scan() {
 		var raw rawLine
 		if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
@@ -440,6 +449,23 @@ func (cd *ClaudeDir) parseJsonlSession(filePath, projectPath, encodedName string
 		}
 
 		if raw.Type == "user" || raw.Type == "assistant" {
+			if at, err := time.Parse(time.RFC3339Nano, raw.Timestamp); err == nil {
+				session.LastMessage = at
+			}
+			if u := raw.Message.Usage; raw.Type == "assistant" && u != nil {
+				total := u.Input + u.Output + u.CacheRead + u.CacheWrite
+				if raw.Message.ID != "" {
+					session.Tokens -= byID[raw.Message.ID]
+					byID[raw.Message.ID] = total
+				}
+				session.Tokens += total
+			}
+			if raw.PermissionMode != "" {
+				session.Mode = raw.PermissionMode
+			}
+			if raw.Type == "assistant" && raw.Message.Model != "" && raw.Message.Model != "<synthetic>" {
+				session.Model = raw.Message.Model
+			}
 			session.MessageCount++
 
 			if raw.Type == "user" && !firstUserSeen {

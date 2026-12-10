@@ -173,6 +173,12 @@ func (v *SettingsView) managerRows() []row {
 				return saveDisp(func(d *core.DisplayConfig) { d.ItemsPerPage = max(n, 1) })
 			},
 		},
+		row{kind: kindText, label: (i18n.Text{En: "Sessions per project drawer", Zh: "每个项目抽屉显示的会话数"}).Get(),
+			value: strconv.Itoa(disp.DrawerSessions), seed: strconv.Itoa(disp.DrawerSessions), isInt: true,
+			apply: func(in string) error {
+				n, _ := strconv.Atoi(in)
+				return saveDisp(func(d *core.DisplayConfig) { d.DrawerSessions = max(1, n) })
+			}},
 	)
 
 	return append(rows, row{kind: kindOpen, label: i18n.SetOpenManager.Get(), value: core.GetConfigPath(), path: core.GetConfigPath()})

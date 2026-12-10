@@ -52,6 +52,11 @@ func Open(screen tcell.Screen, project string, source core.Source, session *core
 }
 
 // OpenSessions adds a batch of existing sessions and presents them together.
+func NewSessionWorkspace(project string, source core.Source) views.View {
+	liveWorkspace.openFor(source.Kind(), project, source.Dir(), nil)
+	return &workspaceView{workspace: &liveWorkspace}
+}
+
 func OpenSessions(screen tcell.Screen, source core.Source, sessions []core.Session) error {
 	liveWorkspace.openSessions(source.Kind(), source.Dir(), sessions)
 	return Show(screen)
@@ -124,15 +129,32 @@ func OpenSessionIDs(source core.Source) map[string]bool {
 
 func (w *workspace) openSessionIDs(kind core.SourceKind, home string) map[string]bool {
 	ids := make(map[string]bool)
+	for id := range w.sessionColors(kind, home) {
+		ids[id] = true
+	}
+	return ids
+}
+
+func OpenSessionColors(source core.Source) map[string]tcell.Color {
+	return liveWorkspace.sessionColors(source.Kind(), source.Dir())
+}
+
+func (w *workspace) sessionColors(kind core.SourceKind, home string) map[string]tcell.Color {
+	ids := make(map[string]tcell.Color)
 	homeKey := core.ProjectKey(home)
 	for _, c := range w.tabs {
 		c.mu.Lock()
 		if !c.closed && c.agentKind() == kind && core.ProjectKey(c.home) == homeKey {
+			status := c.status()
+			color := status.color
+			if status.mark == '●' {
+				color = inkColor(flowCyan)
+			}
 			if c.sessionID != "" {
-				ids[c.sessionID] = true
+				ids[c.sessionID] = color
 			}
 			if c.threadID != "" {
-				ids[c.threadID] = true
+				ids[c.threadID] = color
 			}
 		}
 		c.mu.Unlock()
@@ -259,6 +281,17 @@ func (w *workspace) openFor(kind core.SourceKind, project, home string, session 
 	var historyPath string
 	if session != nil {
 		c.sessionID, historyPath = session.ID, session.FilePath
+		c.desiredModel = session.Model
+		if kind == core.SourceClaude {
+			switch workMode(session.Mode) {
+			case modeDefault, modeManual:
+				c.modeOverride = modeManual
+			case modeAcceptEdits, modePlan, modeAuto:
+				c.modeOverride = workMode(session.Mode)
+			}
+		} else if session.Mode == "plan" || session.Mode == "default" {
+			c.modeOverride = workMode(session.Mode)
+		}
 	}
 	w.rememberLayout()
 	w.tabs = append(w.tabs, c)
@@ -319,6 +352,7 @@ func (c *chat) applyProcessEvent(event processEvent) {
 		c.notice, c.ready, c.working = event.err.Error(), false, false
 		c.connecting = false
 		c.interruptPending = false
+		c.closeApprovalRecords()
 		c.prompts = nil
 		c.restoreAfterDisconnect()
 		return
@@ -332,6 +366,7 @@ func (c *chat) close() {
 		c.mu.Unlock()
 		return
 	}
+	c.closeApprovalRecords()
 	c.closed = true
 	server := c.server
 	stopClaude := c.stopClaude

@@ -20,6 +20,8 @@ import (
 
 // SessionsView displays all sessions
 type SessionsView struct {
+	drawers      *projectDrawers
+	origin       core.Source
 	screen       tcell.Screen
 	sessions     []historySession
 	src          core.Source
@@ -55,7 +57,15 @@ type SessionsView struct {
 
 // NewSessionsView creates a new sessions view
 func NewSessionsView() views.View {
-	return newSessionsView(nil)
+	v := newSessionsView(nil)
+	v.drawers = &projectDrawers{action: true, expanded: make(map[string]bool), offsets: make(map[string]int)}
+	return v
+}
+
+func NewWorkspaceHistory(kind core.SourceKind, home string) views.View {
+	v := NewSessionsView().(*SessionsView)
+	v.origin = core.SourceAt(kind, home)
+	return v
 }
 
 // NewAgentSessionsView opens the session list for the workspace's agent and home.
@@ -108,8 +118,12 @@ func (v *SessionsView) renderList(dim bool) {
 	v.screen.Clear()
 	v.dim = dim
 	v.renderTitle()
-	v.renderTableHeader()
-	v.renderSessionList()
+	if v.drawers != nil {
+		v.drawProjects()
+	} else {
+		v.renderTableHeader()
+		v.renderSessionList()
+	}
 	v.renderHints()
 	v.dim = false
 }
@@ -319,6 +333,10 @@ func (v *SessionsView) renderHints() {
 			workspaceHint = (i18n.Text{En: "● Open · Space Mark · F4 Open marked · F Time · A Archive · D/d Delete · R Reload",
 				Zh: "● 已打开 · 空格 多选 · F4 打开所选 · F 时间 · A 归档 · D/d 删除 · R 刷新"}).Get()
 		}
+		if v.drawers != nil {
+			hints = (i18n.Text{En: "↑↓ Select · Enter Open · F2 Preview · / Search · Tab Agent", Zh: "↑↓ 选择 · Enter 展开或打开 · F2 预览 · / 搜索 · Tab 切换 Agent"}).Get()
+			workspaceHint = (i18n.Text{En: "● Open · Space Mark · F4 Open marked · F6 Expand all · F7 Collapse all", Zh: "● 已打开 · 空格 多选 · F4 打开所选 · F6 全部展开 · F7 全部收起"}).Get()
+		}
 		v.drawCenteredText(y+1, workspaceHint, v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan)))
 		v.drawCenteredText(y, hints, v.st(tcell.StyleDefault.Foreground(tcell.ColorGray)))
 	}
@@ -477,6 +495,11 @@ func (v *SessionsView) handleListEvent(ev *tcell.EventKey) error {
 	if v.searchMode {
 		return v.handleSearchInput(ev)
 	}
+	if v.drawers != nil {
+		if handled, err := v.drawerKey(ev); handled {
+			return err
+		}
+	}
 	switch ev.Key() {
 	case tcell.KeyDelete:
 		v.deleteSelection(false)
@@ -596,8 +619,16 @@ func (v *SessionsView) loadSessions() error {
 	if v.src != nil {
 		sources = []core.Source{core.SourceAt(v.src.Kind(), v.src.Dir())}
 	} else {
-		for _, kind := range core.AvailableSourceKinds() {
-			sources = append(sources, core.ConfiguredSource(kind))
+		kinds := core.AvailableSourceKinds()
+		if v.origin != nil && !slices.Contains(kinds, v.origin.Kind()) {
+			kinds = append(kinds, v.origin.Kind())
+		}
+		for _, kind := range kinds {
+			if v.origin != nil && kind == v.origin.Kind() {
+				sources = append(sources, v.origin)
+			} else {
+				sources = append(sources, core.ConfiguredSource(kind))
+			}
 		}
 	}
 	var records []historySession
@@ -622,6 +653,7 @@ func (v *SessionsView) loadSessions() error {
 }
 
 func (v *SessionsView) reloadSessions() {
+	wasHeading := v.drawers != nil && v.drawers.heading
 	var selected sessionKey
 	if v.selectedIdx >= 0 && v.selectedIdx < len(v.displayedSessions) {
 		selected = v.displayedSessions[v.selectedIdx].key()
@@ -633,6 +665,12 @@ func (v *SessionsView) reloadSessions() {
 	for i, session := range v.displayedSessions {
 		if session.key() == selected {
 			v.selectedIdx = i
+			if v.drawers != nil {
+				v.drawers.heading = wasHeading || !v.drawers.expanded[core.ProjectKey(session.ProjectPath)]
+				if v.drawers.heading {
+					v.selectedIdx, _ = v.groupBounds()
+				}
+			}
 			break
 		}
 	}
@@ -705,6 +743,9 @@ func (v *SessionsView) handleDetailEvent(ev *tcell.EventKey) error {
 }
 
 func (v *SessionsView) Cleanup() error {
+	if v.drawers != nil && v.drawers.frame != nil {
+		v.drawers.frame.Stop()
+	}
 	return nil
 }
 
@@ -755,6 +796,11 @@ func (v *SessionsView) rebuildDisplay() {
 		}
 	}
 	v.displayedSessions = result
+	if v.drawers != nil {
+		v.drawers.heading = true
+		v.drawers.top = 0
+		clear(v.drawers.transitions)
+	}
 	v.selectedIdx = 0
 	v.scrollOffset = 0
 }

@@ -60,8 +60,9 @@ func TestCodexTranscriptShowsThinkingUntilSentenceIsReady(t *testing.T) {
 		t.Fatal("hidden tool activity should bring the Thinking indicator back")
 	}
 	c.showToolCalls = true
-	if c.showThinking() {
-		t.Fatal("visible tool activity should suppress the Thinking indicator")
+	c.renderTranscript(0, 12, 60)
+	if glyph, _, _, _ := screen.GetContent((60-textwidth.StringWidth(string(label)))/2, 11); !c.showThinking() || glyph != label[0] {
+		t.Fatal("tool details should keep the running indicator visible")
 	}
 	c.showToolCalls = false
 	receive("turn/completed", `{"turn":{"status":"completed"}}`)

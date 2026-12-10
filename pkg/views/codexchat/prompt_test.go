@@ -196,3 +196,34 @@ func TestClaudeApprovalPlanAndWholeCardCopy(t *testing.T) {
 		t.Fatal("approval rendering changed tool input")
 	}
 }
+func TestApprovalRecordsRestoreOnceAndExpand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	c := &chat{threadID: "thread", home: home}
+	c.queuePermission("1", "**Reason**", "echo one", true, false, func(bool) {})
+	c.finishPrompt(map[string][]string{"decision": {local("Allow once", "允许本次")}})
+	c.autoApprove = true
+	c.queuePermission("2", "Retry", "echo two", true, true, func(bool) {})
+	c.queuePermission("3", "Check", "cmd", true, false, func(bool) {})
+	c.removePrompt("3")
+	restored := &chat{threadID: c.threadID, home: home}
+	restored.restoreApprovalRecords()
+	restored.restoreApprovalRecords()
+	if len(restored.items) != 3 {
+		t.Fatalf("restored %d records", len(restored.items))
+	}
+	for i, status := range []string{"allowed", "auto", "closed"} {
+		if restored.items[i].approval.Status != status {
+			t.Fatalf("unexpected decision: %+v", restored.items[i].approval)
+		}
+	}
+	first := restored.items[0]
+	if rows := restored.transcriptRows(first, 60); len(rows) != 1 {
+		t.Fatal("record should start collapsed")
+	}
+	restored.approvalOpen = map[string]bool{first.ID: true}
+	if rows := restored.transcriptRows(first, 60); len(rows) < 3 || rows[1].text != "Reason" || rows[2].text != "echo one" {
+		t.Fatalf("missing recorded details: %+v", rows)
+	}
+}

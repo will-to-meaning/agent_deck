@@ -878,9 +878,16 @@ func TestWorkspaceShowsToolSummariesAndDetailsOnlyInTheFocusedWindow(t *testing.
 		t.Fatal("F2 did not show the earlier output in the focused pane")
 	}
 	key(tcell.KeyF2)
-	if !right.showToolCalls || right.showTools || right.scroll != 0 {
-		t.Fatal("F2 should close only expanded details and return to the newest message")
+	if output := render(); !right.showToolCalls || right.showTools || right.scroll == 0 || !strings.Contains(output, command) || strings.Contains(output, result) {
+		t.Fatal("F2 should collapse details and keep the same command visible")
 	}
+	right.scroll = 0
+	render()
+	key(tcell.KeyF2)
+	if output := render(); right.scroll != 0 || strings.Contains(output, command) {
+		t.Fatal("expanding at the bottom should keep the newest message visible")
+	}
+
 	openDetails()
 	key(tcell.KeyPgUp)
 	key(tcell.KeyEnter)

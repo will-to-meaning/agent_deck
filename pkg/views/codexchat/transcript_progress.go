@@ -144,11 +144,7 @@ func (p *codexPlayback) displayText(text string) string {
 }
 
 func (c *chat) showThinking() bool {
-	return c.reservesThinkingLine() && c.working && !c.codexResponding && len(c.prompts) == 0
-}
-
-func (c *chat) reservesThinkingLine() bool {
-	return !c.showToolCalls
+	return c.working && !c.codexResponding && len(c.prompts) == 0
 }
 
 func (c *chat) thinkingRows() int {
@@ -223,11 +219,11 @@ func (c *chat) drawThinking(x, y, width, rows int, pane *paneScreen, u *question
 		if u.Reported {
 			in, out := compactTokens(u.Input), compactTokens(u.Output)
 			ix := l - 1 - len(in)
-			if ix >= x {
+			if u.Input > 0 && ix >= x {
 				c.draw(ix, y-1, l-ix, in, baseStyle.Foreground(inputColor))
 				fields = append(fields, usageField{in, in, ix, y - 1, len(elapsed.String() + " · ")})
 			}
-			if r+2+len(out) <= x+width {
+			if u.Output > 0 && r+2+len(out) <= x+width {
 				c.draw(r+2, y-1, x+width-r-2, out, baseStyle.Foreground(outputColor))
 				fields = append(fields, usageField{out, out, r + 2, y - 1, len(elapsed.String() + " · " + in + " · ")})
 			}

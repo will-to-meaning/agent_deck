@@ -5,6 +5,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/kira-peter/agent_deck/pkg/core"
@@ -26,6 +27,11 @@ var cw = func() *runewidth.Condition {
 
 // ProjectsView displays all projects
 type ProjectsView struct {
+	drawers      map[string]*sessionDrawer
+	child        int
+	drawerFrame  *time.Timer
+	focusedRow   int
+	marked       []codexchat.SessionTarget
 	screen       tcell.Screen
 	projects     []core.Project
 	src          core.Source
@@ -67,11 +73,14 @@ func NewSessionProjectsView(source core.Source) views.View {
 
 // NewAgentProjectsView opens projects with the workspace's agent and home.
 func NewAgentProjectsView(kind core.SourceKind, home string) views.View {
-	return newProjectsView(core.SourceAt(kind, home))
+	v := newProjectsView(core.SourceAt(kind, home))
+	v.browseAgents = core.AvailableSourceKinds()
+	return v
 }
 
 func newProjectsView(source core.Source) *ProjectsView {
 	return &ProjectsView{
+		child: -1, drawers: make(map[string]*sessionDrawer),
 		src:          source,
 		selectedIdx:  -1, // 默认选中 "新项目" 选项
 		scrollOffset: 0,
@@ -258,7 +267,7 @@ func (v *ProjectsView) renderProjectList() {
 			Background(tcell.ColorDarkGreen).
 			Foreground(tcell.ColorWhite)
 	}
-	newProject := i18n.NewProjectOption.Get()
+	newProject := (i18n.Text{En: "+ Start new session", Zh: "+ 开启新会话"}).Get()
 	if v.newSession {
 		newProject = (i18n.Text{En: "+ Browse for a directory", Zh: "+ 浏览其他目录"}).Get()
 	}
@@ -275,6 +284,10 @@ func (v *ProjectsView) renderProjectList() {
 	}
 
 	// 调整滚动偏移量（考虑 -1 的新项目选项）
+	if !v.newSession {
+		v.drawProjectTree(rows)
+		return
+	}
 	adjustedIdx := v.selectedIdx
 	if adjustedIdx == -1 {
 		adjustedIdx = 0
@@ -303,44 +316,59 @@ func (v *ProjectsView) renderProjectList() {
 		if i >= len(v.projects) {
 			break
 		}
-		project := v.projects[i]
 		y := projectListY + row
-
-		// Determine style
-		style := tcell.StyleDefault.Foreground(tcell.ColorWhite)
-		if i == v.selectedIdx {
-			style = tcell.StyleDefault.
-				Foreground(tcell.ColorBlack).
-				Background(tcell.ColorLightGreen)
-		}
-		style = v.st(style)
-
-		// Path (truncate if too long)
-		path := project.Path
-		if len(path) > 48 {
-			path = "..." + path[len(path)-45:]
-		}
-		if v.newSession {
-			v.drawText(startX, y, project.Path, style)
-			continue
-		}
-		v.drawText(startX, y, fmt.Sprintf("%-48s", path), style)
-
-		// Sessions count
-		v.drawText(startX+50, y, fmt.Sprintf("%-8d", project.SessionCount), style)
-
-		// Size
-		v.drawText(startX+60, y, fmt.Sprintf("%-8s", core.FormatSize(project.TotalSize)), style)
-
-		// Last activity
-		timeStr := core.FormatRelativeTime(project.LastActivity)
-		v.drawText(startX+70, y, timeStr, style)
+		v.drawProjectRow(i, y, i == v.selectedIdx)
 	}
+}
+
+func (v *ProjectsView) drawProjectRow(i, y int, selected bool) {
+	project := v.projects[i]
+	startX := 4
+	// Determine style
+	style := tcell.StyleDefault.Foreground(tcell.ColorWhite)
+	if selected {
+		style = tcell.StyleDefault.
+			Foreground(tcell.ColorBlack).
+			Background(tcell.ColorLightGreen)
+	}
+	style = v.st(style)
+	if selected && !v.newSession {
+		v.fillSelection(startX, v.width-1, y, style)
+	}
+
+	// Path (truncate if too long)
+	path := project.Path
+	if len(path) > 48 {
+		path = "..." + path[len(path)-45:]
+	}
+	if v.newSession {
+		v.drawText(startX, y, project.Path, style)
+		return
+	}
+	v.drawText(startX, y, fmt.Sprintf("%-48s", path), style)
+
+	// Sessions count
+	v.drawText(startX+50, y, fmt.Sprintf("%-8d", project.SessionCount), style)
+
+	// Size
+	v.drawText(startX+60, y, fmt.Sprintf("%-8s", core.FormatSize(project.TotalSize)), style)
+
+	// Last activity
+	if d := v.drawer(i); d != nil && d.open {
+		return
+	}
+	timeStr := core.FormatRelativeTime(project.LastActivity)
+	v.drawText(startX+70, y, timeStr, style)
 }
 
 const usagePanelMinHeight = 28
 
 func (v *ProjectsView) usagePanelVisible() bool {
+	if v.selectedIdx >= 0 && v.selectedIdx < len(v.projects) {
+		if d := v.drawer(v.selectedIdx); d != nil && d.open {
+			return false
+		}
+	}
 	return !v.newSession && v.height >= usagePanelMinHeight
 }
 
@@ -422,11 +450,23 @@ func (v *ProjectsView) renderHints() {
 		hints = (i18n.Text{En: "Tab Agent · Enter Chat · F2 CLI · F4 Workspace · d Delete · R Refresh · Esc Back", Zh: "Tab 切换 Agent · Enter 对话 · F2 原版 CLI · F4 工作区 · d 删除 · R 刷新 · Esc 返回"}).Get()
 	}
 	v.drawCenteredText(y, hints, v.st(tcell.StyleDefault.Foreground(tcell.ColorGray)))
+	if !v.newSession {
+		v.drawCenteredText(y+1, (i18n.Text{En: "Enter Expand / Resume · Space Mark · F4 Open marked · F6 Expand / collapse all", Zh: "Enter 展开或恢复 · 空格 多选 · F4 打开所选 · F6 全部展开或收起"}).Get(), v.st(tcell.StyleDefault.Foreground(tcell.ColorLightCyan)))
+	}
 }
 
 func (v *ProjectsView) HandleEvent(event tcell.Event) error {
+	if v.drawerFrame != nil {
+		v.drawerFrame.Stop()
+		v.drawerFrame = nil
+	}
 	switch ev := event.(type) {
 	case *tcell.EventKey:
+		if !v.newSession {
+			if handled, err := v.treeKey(ev); handled {
+				return err
+			}
+		}
 		switch ev.Key() {
 		case tcell.KeyEscape:
 			return fmt.Errorf("back")
@@ -444,6 +484,7 @@ func (v *ProjectsView) HandleEvent(event tcell.Event) error {
 					}
 					sortProjects(records)
 					v.src, v.projects = source, records
+					v.child = -1
 					v.selectedIdx, v.scrollOffset = -1, 0
 					v.refreshUsage()
 					break
@@ -491,6 +532,10 @@ func (v *ProjectsView) HandleEvent(event tcell.Event) error {
 }
 
 func (v *ProjectsView) Cleanup() error {
+	if v.drawerFrame != nil {
+		v.drawerFrame.Stop()
+		v.drawerFrame = nil
+	}
 	return nil
 }
 
@@ -610,7 +655,7 @@ func (v *ProjectsView) removeProject(project core.Project) {
 	}
 
 	v.Render() // the list as it was, without any popup on top
-	gap := v.selectedIdx - v.scrollOffset
+	gap := v.focusedRow
 	rowfx.Shot(v.screen, projectListY+gap)
 
 	offset := v.scrollOffset
@@ -624,6 +669,8 @@ func (v *ProjectsView) removeProject(project core.Project) {
 
 // reloadProjects re-reads the project list and keeps the selection in range.
 func (v *ProjectsView) reloadProjects() {
+	clear(v.drawers)
+	v.child = -1
 	projects, err := v.loadProjects()
 	if err != nil {
 		return
@@ -666,6 +713,12 @@ func (v *ProjectsView) drawText(x, y int, text string, style tcell.Style) {
 		} else {
 			x++
 		}
+	}
+}
+
+func (v *ProjectsView) fillSelection(start, end, y int, style tcell.Style) {
+	for x := start; x < end; x++ {
+		v.screen.SetContent(x, y, ' ', nil, style)
 	}
 }
 

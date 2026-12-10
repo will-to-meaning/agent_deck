@@ -21,6 +21,7 @@ type Config struct {
 
 // DisplayConfig contains display-related settings
 type DisplayConfig struct {
+	DrawerSessions       int               `json:"drawerSessions"`
 	Robot                json.RawMessage   `json:"robot,omitempty"`
 	SlashHideUnavailable bool              `json:"slashHideUnavailable,omitempty"`
 	Fullscreen           *bool             `json:"fullscreen,omitempty"`
@@ -65,9 +66,10 @@ func DefaultConfig() *Config {
 		CodexDir:  GetDefaultCodexDir(),
 		Source:    SourceClaude,
 		Display: DisplayConfig{
-			DateFormat:   "relative",
-			SizeUnit:     "auto",
-			ItemsPerPage: 20,
+			DateFormat:     "relative",
+			SizeUnit:       "auto",
+			ItemsPerPage:   20,
+			DrawerSessions: 5,
 		},
 	}
 }
@@ -178,6 +180,9 @@ func LoadConfig() (*Config, error) {
 	}
 	if cfg.Display.ItemsPerPage == 0 {
 		cfg.Display.ItemsPerPage = 20
+	}
+	if cfg.Display.DrawerSessions < 1 {
+		cfg.Display.DrawerSessions = 5
 	}
 
 	return &cfg, nil

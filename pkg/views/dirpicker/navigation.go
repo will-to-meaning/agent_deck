@@ -10,6 +10,13 @@ import (
 )
 
 // navigateLeft 返回上级目录
+func RootColumn() Column { return createDrivesColumn() }
+
+func DirectoryColumn(path string) Column {
+	col, _ := (&DirPickerView{}).loadColumn(path)
+	return col
+}
+
 func (v *DirPickerView) navigateLeft() {
 	if v.activeColumn > 0 {
 		v.activeColumn--

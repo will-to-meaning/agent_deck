@@ -19,7 +19,6 @@ import (
 	"github.com/kira-peter/agent_deck/pkg/views"
 	"github.com/kira-peter/agent_deck/pkg/views/codexchat"
 	"github.com/kira-peter/agent_deck/pkg/views/projects"
-	"github.com/kira-peter/agent_deck/pkg/views/sessions"
 )
 
 // tickMsg is sent on every tick to update animations
@@ -396,7 +395,7 @@ func runView(viewID string, provided views.View) viewResult {
 		case codexchat.RestoreViewID:
 			view = codexchat.NewRestoredWorkspace()
 			viewID, lastViewID = codexchat.ViewID, codexchat.ViewID
-		case newSessionID, agentManagementID:
+		case agentManagementID:
 			view = agentChooser(viewID)
 		case robotStageID:
 			view = &robotStage{}
@@ -444,11 +443,19 @@ func runView(viewID string, provided views.View) viewResult {
 		case errors.As(err, &page):
 			next, returnTo = page.view, view
 		case errors.As(err, &sessionPage):
-			next = sessions.NewAgentSessionsView(sessionPage.Kind, sessionPage.Home)
+			next = projects.NewAgentProjectsView(sessionPage.Kind, sessionPage.Home)
 			returnTo = sessionPage.ReturnTo
 		case errors.As(err, &projectPage):
-			next = projects.NewAgentProjectsView(projectPage.Kind, projectPage.Home)
-			returnTo = projectPage.ReturnTo
+			source, path, pickErr := pickSession(screen, projectPage.Kind, projectPage.Home)
+			err = pickErr
+			if path != "" {
+				next = codexchat.NewSessionWorkspace(path, source)
+				if viewID != codexchat.ViewID {
+					returnTo = view
+				}
+			} else if err == nil && projectPage.ReturnTo != nil && projectPage.ReturnTo != view {
+				next, returnTo = projectPage.ReturnTo, view
+			}
 		case err != nil && err.Error() == "back" && len(parents) > 0:
 			next = parents[len(parents)-1]
 			parents = parents[:len(parents)-1]

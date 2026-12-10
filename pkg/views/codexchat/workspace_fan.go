@@ -47,8 +47,8 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 	return []menuRow{
 		{label: local("Theme", "主题"), detail: themeName(currentTheme)},
 		{label: local("Window model", "窗口模型"), disabled: empty},
-		{label: local("Open session", "打开会话")},
-		{label: local("Open new project", "打开新项目")},
+		{label: local("Resume session history", "恢复历史会话")},
+		{label: local("Start new session", "开启新会话")},
 		{label: local("Close current window and open in native Agent", "关闭当前窗口并用原生 Agent 打开"), disabled: !canOpenNative},
 		{label: local("Restart current window", "重启当前窗口"), disabled: !canRestart},
 		{label: closeLabel, disabled: empty},

@@ -23,6 +23,7 @@ type promptQuestion struct {
 }
 
 type sessionPrompt struct {
+	record            *approvalRecord
 	id, title, detail string
 	questions         []promptQuestion
 	reply             func(map[string][]string)
@@ -37,13 +38,19 @@ type sessionPrompt struct {
 }
 
 func (c *chat) removePrompt(id string) {
+	for _, p := range c.prompts {
+		if p.id == id {
+			c.setApprovalStatus(p.record, "closed")
+		}
+	}
 	c.prompts = slices.DeleteFunc(c.prompts, func(p sessionPrompt) bool { return p.id == id })
 }
 
 func (c *chat) queuePermission(id, explanation, detail string, allow, autoEligible bool, reply func(bool)) {
+	record := c.startApproval(explanation, detail)
 	var autoAccept func()
 	if allow && autoEligible {
-		autoAccept = func() { reply(true) }
+		autoAccept = func() { c.setApprovalStatus(record, "auto"); reply(true) }
 		if c.autoApprove {
 			autoAccept()
 			return
@@ -54,10 +61,16 @@ func (c *chat) queuePermission(id, explanation, detail string, allow, autoEligib
 		question.Options = append([]promptOption{{Label: local("Allow once", "允许本次")}}, question.Options...)
 	}
 	c.prompts = append(c.prompts, sessionPrompt{
-		approval: true, id: id, title: local("Approval required", "请求审批"), detail: detail,
+		record: record, approval: true, id: id, title: local("Approval required", "请求审批"), detail: detail,
 		questions: []promptQuestion{question}, choice: len(question.Options) - 1, autoAccept: autoAccept,
 		reply: func(answers map[string][]string) {
-			reply(allow && slices.Equal(answers[question.ID], []string{question.Options[0].Label}))
+			accepted := allow && slices.Equal(answers[question.ID], []string{question.Options[0].Label})
+			status := "declined"
+			if accepted {
+				status = "allowed"
+			}
+			c.setApprovalStatus(record, status)
+			reply(accepted)
 		},
 	})
 }

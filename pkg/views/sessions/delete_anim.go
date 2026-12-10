@@ -29,6 +29,9 @@ func (v *SessionsView) animateSlide(gap int) {
 
 // listRows is how many sessions the list shows at the current size.
 func (v *SessionsView) listRows() int {
+	if v.drawers != nil {
+		return len(v.historyRows)
+	}
 	if v.src == nil {
 		return len(v.historyViewport(maxListRows(v.height)))
 	}

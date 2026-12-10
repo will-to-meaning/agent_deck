@@ -12,11 +12,9 @@ import (
 	"github.com/kira-peter/agent_deck/pkg/views/guide"
 	"github.com/kira-peter/agent_deck/pkg/views/memory"
 	"github.com/kira-peter/agent_deck/pkg/views/overview"
-	"github.com/kira-peter/agent_deck/pkg/views/projects"
 	"github.com/kira-peter/agent_deck/pkg/views/settings"
 )
 
-const newSessionID = "new-session"
 const agentManagementID = "agents"
 const robotStageID = "robot-stage"
 
@@ -31,12 +29,8 @@ func homeEntries() []views.Metadata {
 	}
 	return []views.Metadata{
 		workspace,
-		{ID: newSessionID, NameEn: "New Session", NameZh: "新建会话",
-			DescEn: "Choose an agent and a project", DescZh: "选择 Agent 和项目目录"},
-		{ID: "sessions", NameEn: "Session History", NameZh: "会话历史",
-			DescEn: "Find and reopen Codex and Claude Code sessions", DescZh: "搜索、预览或批量打开两个 Agent 的会话"},
 		{ID: "projects", NameEn: "Projects", NameZh: "项目",
-			DescEn: "Browse project directories and their sessions", DescZh: "浏览项目目录和项目会话"},
+			DescEn: "Browse project statistics and resume sessions", DescZh: "查看项目统计，展开或批量恢复会话"},
 		{ID: agentManagementID, NameEn: "Agent Management", NameZh: "Agent 管理",
 			DescEn: "Memory, guide, configuration and overview for each agent", DescZh: "查看每个 Agent 的记忆、指南、配置和总览"},
 		{ID: robotStageID, NameEn: "Robot Stage", NameZh: "机器人展台",
@@ -65,18 +59,9 @@ type homeMenu struct {
 
 func agentChooser(id string) views.View {
 	v := &homeMenu{id: id, title: (i18n.Text{En: "Agent Management · Select Agent", Zh: "Agent 管理 · 选择 Agent"}).Get()}
-	if id == newSessionID {
-		v.title = (i18n.Text{En: "New Session · Select Agent", Zh: "新建会话 · 选择 Agent"}).Get()
-	}
 	for _, kind := range core.AvailableSourceKinds() {
-		if id == newSessionID && kind == core.GetConfig().GetSource() {
-			v.selected = len(v.choices)
-		}
 		v.choices = append(v.choices, homeChoice{kind.Label(), func() views.View {
 			source := core.ConfiguredSource(kind)
-			if id == newSessionID {
-				return projects.NewSessionProjectsView(source)
-			}
 			return agentTools(source)
 		}})
 	}

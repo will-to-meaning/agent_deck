@@ -64,7 +64,7 @@ func (c *chat) render() {
 		transcriptBottom -= slashRows
 	}
 	y := 3
-	if y < transcriptBottom {
+	if y < transcriptBottom && c.hasTokenUsage() {
 		showDots := c.tokenDotsFit(transcriptBottom)
 		closedEnd := y + 1
 		if showDots {
@@ -145,9 +145,7 @@ func (c *chat) render() {
 }
 
 func (c *chat) tokenDotsFit(transcriptBottom int) bool {
-	if c.reservesThinkingLine() {
-		transcriptBottom--
-	}
+	transcriptBottom--
 	return transcriptBottom >= 7 && c.hasTokenUsage()
 }
 
@@ -225,7 +223,7 @@ func (c *chat) renderTranscript(top, bottom, width int) {
 	}
 	var fields []usageField
 	thinking := (c.working || c.usageExit != nil) && len(c.prompts) == 0 && transfer == nil
-	if c.reservesThinkingLine() {
+	{
 		rows := min(c.thinkingRows(), bottom-top)
 		bottom -= rows
 		for y := bottom; y < bottom+rows; y++ {

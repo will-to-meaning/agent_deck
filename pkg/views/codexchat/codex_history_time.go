@@ -61,6 +61,7 @@ func (c *chat) finishCodexHistory() {
 			c.saveItem(entry)
 		}
 	}
+	c.restoreApprovalRecords()
 	c.codexHistoryTurns, c.codexHistoryCursors, c.codexHistory = nil, nil, nil
 }
 

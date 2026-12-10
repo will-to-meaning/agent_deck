@@ -15,6 +15,10 @@ type Project struct {
 
 // Session represents a conversation session
 type Session struct {
+	LastMessage  time.Time
+	Tokens       int64
+	Model        string
+	Mode         string
 	ID           string    // Session UUID
 	ProjectPath  string    // Path to the project
 	FirstPrompt  string    // First user message

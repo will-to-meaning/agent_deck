@@ -16,6 +16,7 @@ import (
 )
 
 type item struct {
+	approval        *approvalRecord
 	pendingUserText string
 	at              time.Time
 	ID              string               `json:"id"`
@@ -53,6 +54,7 @@ func (entry item) isToolCall() bool {
 }
 
 type chat struct {
+	approvalOpen                                 map[string]bool
 	liveUsage                                    *questionUsage
 	usageHistory                                 map[string]questionUsage
 	usagePath                                    string
@@ -149,13 +151,13 @@ func (c *chat) toggleToolDetails() string {
 	if !c.showToolCalls {
 		return local("Enable Show details in F1 › Chat appearance to view tool calls.", "请先在 F1 → 聊天界面开启「显示细节」。")
 	}
+	clear(c.approvalOpen)
 	c.showTools = !c.showTools
-	c.scroll, c.revealTool = 0, false
+	c.revealTool = false
 	if !c.showTools {
 		return local("Tool details collapsed for this window.", "此窗口的工具详情已收起。")
 	}
 	if slices.ContainsFunc(c.items, item.isToolCall) {
-		c.revealTool = true
 		return local("Tool details expanded for this window.", "此窗口的工具详情已展开。")
 	}
 	return local("Tool details expanded. This window has no tool calls yet.", "工具详情已展开，此窗口暂无工具调用。")
@@ -165,6 +167,7 @@ func (c *chat) setToolCalls(visible bool) {
 	if c.showToolCalls == visible {
 		return
 	}
+	clear(c.approvalOpen)
 	c.showToolCalls, c.showTools = visible, false
 	c.scroll = 0
 	c.revealTool = visible && slices.ContainsFunc(c.items, item.isToolCall)
@@ -181,6 +184,7 @@ func (c *chat) send(message map[string]any) bool {
 		c.notice, c.ready, c.working = err.Error(), false, false
 		c.connecting = false
 		c.interruptPending = false
+		c.closeApprovalRecords()
 		c.prompts = nil
 		c.restoreAfterDisconnect()
 		return false
@@ -440,6 +444,7 @@ func (c *chat) receive(msg rpcMessage) {
 		c.turnID, c.working = "", false
 		c.interruptPending = false
 		c.lastTurnStatus = params.Turn.Status
+		c.closeApprovalRecords()
 		c.prompts = slices.DeleteFunc(c.prompts, func(p sessionPrompt) bool { return !p.async })
 		if params.Turn.Error != nil {
 			c.notice = params.Turn.Error.Message
@@ -461,7 +466,7 @@ func (c *chat) saveItem(entry item) {
 		entry.Type, entry.Text = "agentMessage", entry.Review
 	}
 	switch entry.Type {
-	case "userMessage", "agentMessage", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageGeneration":
+	case "deckApproval", "userMessage", "agentMessage", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageGeneration":
 	default:
 		return
 	}

@@ -34,6 +34,7 @@ type transcriptRow struct {
 }
 
 type transcriptMessage struct {
+	approvalRow   bool
 	approval      bool
 	key, id, text string
 }
@@ -57,6 +58,9 @@ func newTranscriptMessage(entry item, rows []transcriptRow) *transcriptMessage {
 	}
 	if entry.pendingUserText != "" {
 		id = ""
+	}
+	if entry.approval != nil {
+		return &transcriptMessage{key: entry.ID, text: body.String(), approvalRow: true}
 	}
 	return &transcriptMessage{key: entry.ID, id: id, text: body.String()}
 }
@@ -120,6 +124,19 @@ func previewLink(path, title string, width int) transcriptRow {
 }
 
 func (c *chat) transcriptRows(entry item, width int) []transcriptRow {
+	if a := entry.approval; a != nil {
+		expanded := c.approvalExpanded(entry.ID)
+		arrow := "▸ "
+		if expanded {
+			arrow = "▾ "
+		}
+		summary := arrow + local("Approval", "审批") + " · " + a.statusText() + "  " + strings.Join(strings.Fields(a.Explanation+" "+a.Detail), " ")
+		rows := []transcriptRow{{text: textwidth.Truncate(summary, width), style: chartDim}}
+		if expanded {
+			rows = append(rows, promptDetailRows(a.Explanation, a.Detail, width)...)
+		}
+		return rows
+	}
 	label, message, style := c.formatItem(entry, width)
 	if entry.isToolCall() || width < 12 {
 		if !entry.isToolCall() {

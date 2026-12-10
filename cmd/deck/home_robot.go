@@ -21,7 +21,7 @@ func (m model) openHomeView(id string) (tea.Model, tea.Cmd) {
 	m.inlineMenus, m.inlineRobot = nil, nil
 	m.stageOpened, m.stageClosing = time.Time{}, time.Time{}
 	switch id {
-	case newSessionID, agentManagementID:
+	case agentManagementID:
 		menu := agentChooser(id).(*homeMenu)
 		menu.selected = 0
 		m.inlineMenus = []*homeMenu{menu}

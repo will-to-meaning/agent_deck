@@ -194,7 +194,7 @@ func (v *workspaceView) Render() error {
 			pane.transcriptFrameAt = now
 			v.transcriptAnimating = v.transcriptAnimating || playback
 			v.statusAnimating = v.statusAnimating || c.scroll == 0 &&
-				(c.reservesThinkingLine() && c.working || appearance["send"] != "off" && c.draftTransfer != nil && len(c.draft) == 0)
+				(c.working || appearance["send"] != "off" && c.draftTransfer != nil && len(c.draft) == 0)
 		}
 		showMotion := pane.focused || !selecting && c.status().mark == '●'
 		if showMotion && !w.motionOff && !entry.reveal && content.width >= minPaneWidth && content.height >= minPaneHeight {

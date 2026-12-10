@@ -336,6 +336,19 @@ func parseCodexRollout(path string) codexRollout {
 			last = t
 		}
 		switch line.Type {
+		case "turn_context":
+			var ctx struct {
+				Model             string
+				CollaborationMode struct{ Mode string } `json:"collaboration_mode"`
+			}
+			if json.Unmarshal(line.Payload, &ctx) == nil {
+				if ctx.Model != "" {
+					s.Model = ctx.Model
+				}
+				if ctx.CollaborationMode.Mode != "" {
+					s.Mode = ctx.CollaborationMode.Mode
+				}
+			}
 		case "session_meta":
 			var p codexPayload
 			if json.Unmarshal(line.Payload, &p) != nil {
@@ -362,6 +375,9 @@ func parseCodexRollout(path string) codexRollout {
 				continue
 			}
 			s.MessageCount++
+			if at, err := time.Parse(time.RFC3339Nano, line.Timestamp); err == nil {
+				s.LastMessage = at
+			}
 			if p.Role == "user" && s.FirstPrompt == "" {
 				s.FirstPrompt = strings.Join(strings.Fields(text), " ")
 			}
@@ -372,6 +388,7 @@ func parseCodexRollout(path string) codexRollout {
 			}
 			// running totals: the last one is the session total
 			t := p.Info.Total
+			s.Tokens = t.Input + t.Output
 			r.usage = Usage{
 				InputTokens:      t.Input - t.Cached,
 				CacheReadTokens:  t.Cached,

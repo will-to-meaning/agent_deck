@@ -111,6 +111,7 @@ func (c *chat) connectClaude(historyPath string, wake func()) {
 		entry.at = message.Time
 		c.saveItem(entry)
 	}
+	c.restoreApprovalRecords()
 	if !modified.IsZero() && usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens > 0 {
 		c.chart.record(core.CodexTokenSample{At: modified, Input: usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens, Output: usage.OutputTokens})
 	}
@@ -245,6 +246,7 @@ func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 			return
 		}
 		interrupted = true
+		c.closeApprovalRecords()
 		c.prompts = nil
 		c.notice, c.lastTurnStatus = "", "interrupted"
 		stopTimer = time.AfterFunc(2*time.Second, cancel)
@@ -305,6 +307,7 @@ func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 		if !c.closed {
 			c.finishUsage()
 			c.working, c.stopClaude, c.interruptClaude = false, nil, nil
+			c.closeApprovalRecords()
 			c.prompts = nil
 			switch {
 			case interrupted || ctx.Err() != nil:

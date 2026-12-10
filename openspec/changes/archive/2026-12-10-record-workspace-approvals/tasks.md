@@ -1,0 +1,4 @@
+- [x] Record and restore approval decisions per session.
+- [x] Add expandable approval rows to Show details.
+- [x] Update VERSION.
+- [x] Update CHANGELOG.md.
