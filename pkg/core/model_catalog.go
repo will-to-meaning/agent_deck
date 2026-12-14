@@ -1,5 +1,7 @@
 package core
 
+const GPT63Astra = "gpt-6.3-astra"
+
 // ModelFamily is a group of models from one vendor.
 type ModelFamily struct {
 	Name   string
@@ -22,6 +24,7 @@ var ModelCatalog = []ModelFamily{
 		"claude-haiku-4-5-20251001",
 	}},
 	{"GPT", []string{
+		GPT63Astra,
 		"gpt-6.1-sol",
 		"gpt-6.1-terra",
 		"gpt-6-sol",

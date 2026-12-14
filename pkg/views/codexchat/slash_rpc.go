@@ -28,6 +28,13 @@ func (c *chat) finishSlashResponse(method string, msg rpcMessage) {
 		if json.Unmarshal(msg.Result, &result) == nil {
 			c.slashModels = result.Data
 		}
+		if name == "titleFast" {
+			if why := c.toggleTitleFast(false); why != "" {
+				reply.lines = []string{why}
+				c.slashCompleted = &reply
+			}
+			return
+		}
 		reply.lines = []string{local("Model capabilities loaded. Run the command again.", "模型能力已加载，请再次执行命令。")}
 		if model := c.slashModel(); name == "reasoning" && (model.ID != "" || model.Model != "") {
 			var choices []string
@@ -44,6 +51,9 @@ func (c *chat) finishSlashResponse(method string, msg rpcMessage) {
 			c.reasoningEffort = &value
 		} else {
 			c.slashTier = value
+			if name == "titleFast" {
+				return
+			}
 		}
 		if value == "" {
 			value = local("Default", "默认")
@@ -152,6 +162,10 @@ func (v *workspaceView) applySlashReplies() {
 }
 
 func (v *workspaceView) applySlashReply(reply slashReply) {
+	if reply.name == "titleFast" {
+		v.message = strings.Join(reply.lines, " ")
+		return
+	}
 	w := v.workspace
 	if v.slash != nil && v.slash.pane == reply.pane && v.slash.waiting && v.slash.title == "/"+reply.name {
 		if reply.path != "" || reply.archive {

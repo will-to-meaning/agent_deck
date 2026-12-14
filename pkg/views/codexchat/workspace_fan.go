@@ -14,6 +14,65 @@ type fanParent struct {
 	rows []menuRow
 }
 
+type fanHit struct {
+	depth, index, x, y, width int
+}
+
+func (v *workspaceView) handleFanMouse(e *tcell.EventMouse) error {
+	x, y := e.Position()
+	var hit fanHit
+	// Later levels are drawn on top of earlier ones.
+	for i := len(v.fanHits) - 1; i >= 0; i-- {
+		h := v.fanHits[i]
+		if h.y == y && x >= h.x && x < h.x+h.width {
+			hit = h
+			break
+		}
+	}
+	switch e.Buttons() {
+	case tcell.Button1:
+		if !v.fanHeld {
+			v.fanHeld, v.fanPress = true, hit
+		}
+	case tcell.ButtonNone:
+		if !v.fanHeld {
+			return nil
+		}
+		v.fanHeld = false
+		if hit != v.fanPress {
+			return nil
+		}
+		if hit.width == 0 {
+			v.closeMenu()
+			return nil
+		}
+		for len(v.fanTrail) > hit.depth {
+			v.popMenu()
+		}
+		v.menu.list.Selected = hit.index
+		v.menu.wrap = visual.FanWrap{}
+		v.menu.notice = ""
+		return v.handleMenu(tcell.NewEventKey(tcell.KeyEnter, 0, 0))
+	case tcell.ButtonSecondary:
+		if hit.width == 0 {
+			v.closeMenu()
+			v.rightMouseDown = true
+		}
+	case tcell.WheelUp, tcell.WheelDown:
+		_, rows := v.menuRows()
+		direction := v.menuDirection(rows)
+		prev, next := tcell.KeyUp, tcell.KeyDown
+		if direction == visual.FanDown || direction == visual.FanUp {
+			prev, next = tcell.KeyLeft, tcell.KeyRight
+		}
+		if e.Buttons() == tcell.WheelUp {
+			next = prev
+		}
+		return v.handleMenu(tcell.NewEventKey(next, 0, 0))
+	}
+	return nil
+}
+
 func (v *workspaceView) rootMenuRows() []menuRow {
 	open, running := v.workspace.exitStatus()
 	empty := open == 0
@@ -55,6 +114,7 @@ func (v *workspaceView) rootMenuRows() []menuRow {
 		{label: local("Work mode", "工作模式"), detail: mode, disabled: !canToggle},
 		{label: local("Chat appearance", "聊天界面")},
 		{label: local("Language", "语言"), detail: workspaceLanguages[workspaceLanguageSelected()].label},
+		{label: local("Workspace motion", "工作区动效"), detail: []string{local("Off", "关"), local("On", "开")}[v.workspace.motionChoice()]},
 		{label: tokenChartLabel, disabled: empty},
 		{label: local("Auto-approve operations", "自动同意操作"), detail: state, disabled: !canToggle},
 		{label: local("Close Deck", "关闭 Deck"), disabled: running > 0},
@@ -67,6 +127,7 @@ func (v *workspaceView) fanClosing() bool {
 }
 
 func (v *workspaceView) renderRootFan(width, height int) {
+	v.fanHits = v.fanHits[:0]
 	if v.tabMenu != nil {
 		v.drawTabMenu(width, height, time.Now())
 		return
@@ -139,8 +200,48 @@ func fanLabel(row menuRow) string {
 }
 
 type fanLevel struct {
+	depth  int
 	rows   []menuRow
 	layout visual.FanLayout
+}
+
+// Attach the library's horizontal fan to a vertical stem below the title.
+func titleFan(pane visual.FanRect, x, y int, left bool, widths []int, selected int) visual.FanLayout {
+	bottom := pane.Y + pane.Height
+	start := y + 1
+	pane.Y = start + 1
+	pane.Height = bottom - pane.Y
+	if pane.Height < 3 {
+		return visual.FanLayout{}
+	}
+	bend := pane.Y + min((pane.Height-1)/2, max(2, len(widths)/2))
+	dir, corner, step := visual.FanRight, '╰', 1
+	room := pane.X + pane.Width - x
+	if left {
+		dir, corner, step = visual.FanLeft, '╯', -1
+		room = x - pane.X + 1
+	}
+	// Keep long model IDs from switching the child layout to a vertical fan.
+	limits := make([]int, len(widths))
+	for i, w := range widths {
+		limits[i] = min(w, max(1, room-7))
+	}
+	parent := visual.FanLayout{Direction: dir, Anchor: visual.FanRect{X: x - step, Y: bend, Width: 1, Height: 1}}
+	layout := visual.ChildFan(pane, parent, limits, selected)
+	if len(layout.Connector) == 0 || layout.Direction != dir {
+		return visual.FanLayout{}
+	}
+	stem := make([]visual.FanCell, 0, bend-start+len(layout.Connector))
+	for row := start; row < bend; row++ {
+		glyph := '│'
+		if row == start {
+			glyph = '┬'
+		}
+		stem = append(stem, visual.FanCell{FanPoint: visual.FanPoint{X: x, Y: row}, Glyph: glyph})
+	}
+	layout.Connector[0].Glyph = corner
+	layout.Connector = append(stem, layout.Connector...)
+	return layout
 }
 
 func (v *workspaceView) fanLayouts(width, height int, rows []menuRow, selected int, closing bool) []fanLevel {
@@ -153,7 +254,16 @@ func (v *workspaceView) fanLayouts(width, height int, rows []menuRow, selected i
 			widths[i] = textwidth.StringWidth(fanLabel(row))
 		}
 		var layout visual.FanLayout
-		if len(levels) == 0 {
+		if len(levels) == 0 && v.fanOrigin.pane != nil {
+			for _, h := range v.titleHits {
+				if h.pane == v.fanOrigin.pane && h.action == v.fanOrigin.action {
+					x := h.x + min(h.width-1, v.fanOrigin.x)
+					layout = titleFan(pane, x, h.y, h.action == "mode", widths, selection)
+					break
+				}
+			}
+		}
+		if len(levels) == 0 && len(layout.Options) == 0 {
 			layout = visual.PaneFan(screen, pane, widths, selection)
 			// Reserve space at the opposite edge even before opening a submenu.
 			// Keep the pane's original connector direction in split layouts.
@@ -172,10 +282,10 @@ func (v *workspaceView) fanLayouts(width, height int, rows []menuRow, selected i
 					layout.Anchor.X, layout.Anchor.Width = option.X, option.Width
 				}
 			}
-		} else {
+		} else if len(levels) > 0 {
 			layout = visual.ChildFan(pane, levels[len(levels)-1].layout, widths, selection)
 		}
-		levels = append(levels, fanLevel{rows: rows, layout: layout})
+		levels = append(levels, fanLevel{depth: len(levels), rows: rows, layout: layout})
 	}
 	if !closing {
 		for _, parent := range v.fanTrail {
@@ -342,6 +452,9 @@ func (v *workspaceView) drawFan(area visual.FanRect, level fanLevel, elapsed tim
 			continue
 		}
 		row := level.rows[pos.Index]
+		if !closing && pos.Width > 0 {
+			v.fanHits = append(v.fanHits, fanHit{level.depth, pos.Index, pos.X, pos.Y, pos.Width})
+		}
 		label := textwidth.Truncate(fanLabel(row), pos.Width)
 		for x := pos.X; x < pos.X+pos.Width; x++ {
 			v.clearFanCell(area, x, pos.Y)

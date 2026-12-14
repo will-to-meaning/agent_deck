@@ -42,7 +42,7 @@ func TestClickWorkspaceTabsFocusesVisibleSessionsWithoutTranscript(t *testing.T)
 	}
 	last := v.tabHits[len(v.tabHits)-1]
 	for _, event := range []*tcell.EventMouse{
-		tcell.NewEventMouse(last.end-1, 3, tcell.Button1, 0),
+		tcell.NewEventMouse(last.end-1, 2, tcell.Button1, 0),
 		tcell.NewEventMouse(last.end-1, workspaceTop, tcell.ButtonNone, 0),
 	} {
 		if err := v.HandleEvent(event); err != nil {
@@ -52,7 +52,7 @@ func TestClickWorkspaceTabsFocusesVisibleSessionsWithoutTranscript(t *testing.T)
 	if w.active != 3 {
 		t.Fatal("releasing outside the label should leave focus unchanged")
 	}
-	clickWorkspace(t, v, last.end-1, 3)
+	clickWorkspace(t, v, last.end-1, 2)
 	if w.tabs[w.active] != last.pane || !w.sidebar {
 		t.Fatal("clicking the last visible tab should switch the main pane")
 	}
@@ -246,7 +246,7 @@ func TestRightClickRetargetsOpenWorkspaceContextMenu(t *testing.T) {
 	if v.tabMenu == nil || v.tabMenu.pane != b || v.selection.menu().bounds.width != 0 || w.active != 0 {
 		t.Fatal("right-clicking back should replace the message menu without moving focus")
 	}
-	rightClick(0, 0)
+	rightClick(0, 29)
 	if v.tabMenu != nil || v.menu.kind != menuNone || v.selection.menu().bounds.width != 0 {
 		t.Fatal("right-clicking a position without a menu should dismiss the old popup")
 	}
@@ -354,7 +354,10 @@ func TestWorkspaceRoutesInputAndKeepsDetachedUpdates(t *testing.T) {
 	for _, cell := range cells {
 		rendered.WriteString(string(cell.Runes))
 	}
-	for _, want := range []string{"Split 2/2", "Frontend finished while hidden", "go test ./...", "Done", "Running"} {
+	if strings.Contains(rendered.String(), "Agent Workspace") || len(v.paneHits) != 2 {
+		t.Fatal("expected two panes directly below the tabs")
+	}
+	for _, want := range []string{"● 1 running", "Frontend finished while hidden", "go test ./...", "Done", "Running"} {
 		if !strings.Contains(rendered.String(), want) {
 			t.Errorf("split is missing %q", want)
 		}
@@ -587,7 +590,7 @@ func TestOverviewShowsEveryPaneAtFullStrength(t *testing.T) {
 		t.Fatal("focus should frame one pane and dim the other")
 	}
 	for x, want := range map[int]rune{0: '╭', 59: '╮', 60: '╭', 119: '╮'} {
-		r, _, style, _ := screen.GetContent(x, 1)
+		r, _, style, _ := screen.GetContent(x, 0)
 		color, _, _ := style.Decompose()
 		if r != want || color != inkColor(readyBlue) {
 			t.Fatalf("expected an equally sized blue Ready frame at column %d", x)
@@ -964,6 +967,25 @@ func TestWorkspaceChromeReservesSpaceForVersionAndClock(t *testing.T) {
 	}
 	check(0, version)
 	check(19, "14:05:09")
+	screen.SetSize(120, 20)
+	v.versionLabel = "v2.5.1"
+	for _, tc := range []struct {
+		counts workspaceCounts
+		want   string
+	}{
+		{workspaceCounts{2, 1}, "● 2 running  ! 1 waiting  │  v2.5.1  · 14:05:09"},
+		{workspaceCounts{}, "v2.5.1  · 14:05:09"},
+	} {
+		v.renderWorkspaceFooter(120, 19, "", time.Date(2026, 12, 1, 14, 5, 9, 0, time.Local), tc.counts)
+		var row strings.Builder
+		for x := range 120 {
+			r, _, _, _ := screen.GetContent(x, 19)
+			row.WriteRune(r)
+		}
+		if strings.TrimSpace(row.String()) != tc.want {
+			t.Errorf("unexpected footer %q", row.String())
+		}
+	}
 }
 
 func TestF9ContinuesInterruptedTurnWithoutSendingDraft(t *testing.T) {

@@ -99,6 +99,7 @@ type chat struct {
 	lastSubmittedTask   string
 	lastReferences      []messageReference
 	lastActivity        time.Time
+	toolAt, failedAt    time.Time
 	completedAt         time.Time
 	closed              bool
 	showToolCalls       bool
@@ -392,6 +393,9 @@ func (c *chat) receive(msg rpcMessage) {
 	case "item/started", "item/completed":
 		c.retrying = false
 		c.lastActivity = time.Now()
+		if msg.Method == "item/started" && params.Item.isToolCall() {
+			c.toolAt = c.lastActivity
+		}
 		if _, known := c.itemIndex[params.Item.ID]; !known {
 			params.Item.at = c.lastActivity
 		}
@@ -444,6 +448,9 @@ func (c *chat) receive(msg rpcMessage) {
 		c.turnID, c.working = "", false
 		c.interruptPending = false
 		c.lastTurnStatus = params.Turn.Status
+		if c.lastTurnStatus == "failed" {
+			c.failedAt = time.Now()
+		}
 		c.closeApprovalRecords()
 		c.prompts = slices.DeleteFunc(c.prompts, func(p sessionPrompt) bool { return !p.async })
 		if params.Turn.Error != nil {

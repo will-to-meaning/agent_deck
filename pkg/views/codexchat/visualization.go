@@ -79,9 +79,9 @@ func visualizationPath(project, path string) string {
 	if strings.HasPrefix(path, "/") && filepath.VolumeName(path[1:]) != "" && filepath.IsAbs(path[1:]) {
 		path = path[1:]
 	}
-	// Limit previews to local HTML and common image files.
+	executable := strings.EqualFold(filepath.Ext(path), ".exe")
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".html", ".htm":
+	case ".html", ".htm", ".exe":
 	default:
 		if !isPreviewImage(path) {
 			return ""
@@ -97,8 +97,14 @@ func visualizationPath(project, path string) string {
 		strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":") {
 		return ""
 	}
-	return filepath.Clean(path)
+	path = filepath.Clean(path)
+	if executable && (!filepath.IsAbs(project) || !strings.EqualFold(filepath.Dir(path), filepath.Join(project, "build")) || !deckPreviewName.MatchString(filepath.Base(path))) {
+		return ""
+	}
+	return path
 }
+
+var deckPreviewName = regexp.MustCompile(`(?i)^deck-preview(-[0-9]+\.[0-9]+\.[0-9]+)?\.exe$`)
 
 func isPreviewImage(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -116,6 +122,9 @@ func previewLink(path, title string, width int) transcriptRow {
 	}
 	if isPreviewImage(path) {
 		title = local("Open image", "打开图片") + " · " + title
+	}
+	if strings.EqualFold(filepath.Ext(path), ".exe") {
+		title = local("Launch", "启动") + " · " + filepath.Base(path)
 	}
 	return transcriptRow{
 		text: textwidth.Truncate("↗ "+title, width), page: path,
@@ -283,16 +292,17 @@ type visualizationHit struct {
 }
 
 func (v *workspaceView) updateWorkspaceMouse() {
-	enable := (len(v.tabHits) > 0 || len(v.selectionRows) > 0 || len(v.referenceCloseHits) > 0) &&
-		(v.menu.kind == menuNone || v.tabMenu != nil) && !v.fanClosing() && !v.tokenDetails && !v.closingAll && v.restoring == nil
+	enable := (v.menu.kind != menuNone || len(v.tabHits) > 0 || len(v.selectionRows) > 0 || len(v.referenceCloseHits) > 0) &&
+		!v.fanClosing() && !v.tokenDetails && !v.closingAll && v.restoring == nil
 	if enable == v.visualizationMouse {
 		return
 	}
 	v.visualizationMouse = enable
 	if enable {
-		v.screen.EnableMouse(tcell.MouseDragEvents)
+		v.screen.EnableMouse(tcell.MouseMotionEvents)
 	} else {
 		v.pressedFocusPane = nil
+		v.titlePress, v.titleHover = titleHit{}, titleHit{}
 		v.pressedHistory = nil
 		v.leftMouseDown = false
 		v.rightMouseDown = false
@@ -314,6 +324,15 @@ func (v *workspaceView) openVisualizationAt(x, y int) {
 }
 
 func openVisualization(path string) error {
+	if strings.EqualFold(filepath.Ext(path), ".exe") {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(resolved, path) || !deckPreviewName.MatchString(filepath.Base(path)) {
+			return fmt.Errorf("%s", local("Invalid Deck preview path", "无效的 Deck 预览程序路径"))
+		}
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return err

@@ -36,7 +36,7 @@ func (v *workspaceView) draftHitAt(point transcriptPoint) *workspacePaneHit {
 }
 
 func (v *workspaceView) tabAt(x, y int) *chat {
-	if y >= 1 && y < workspaceTop {
+	if y >= 0 && y < workspaceTop {
 		for _, hit := range v.tabHits {
 			if x >= hit.start && x < hit.end {
 				return hit.pane

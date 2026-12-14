@@ -226,6 +226,18 @@ func FocusForExit() { liveWorkspace.focusForExit() }
 // MotionEnabled reports the Workspace animation preference.
 func MotionEnabled() bool { return !liveWorkspace.motionOff }
 
+func (w *workspace) motionChoice() int {
+	if w.motionOff {
+		return 0
+	}
+	return 1
+}
+
+func (v *workspaceView) setMotion(enabled bool) {
+	v.workspace.motionOff = !enabled
+	v.focusSince = time.Now()
+}
+
 func (w *workspace) focusForExit() {
 	w.overview = false
 	for offset := range w.tabs {
@@ -312,21 +324,36 @@ func (c *chat) connect(historyPath string, wake func()) {
 		history, _ = core.NewCodexDir(c.home).GetSessionMessages(core.Session{FilePath: historyPath}, 0)
 	}
 	c.mu.Lock()
-	defer wake()
-	defer c.mu.Unlock()
-	if c.closed {
+	closed, project, home := c.closed, c.project, c.home
+	c.mu.Unlock()
+	if closed {
 		return
 	}
+	// Do not block rendering on PATH lookup or process creation. Queue the
+	// first callback until the server has been attached or discarded.
+	attached := make(chan struct{})
+	server, err := startServer(project, home, func(event processEvent) {
+		<-attached
+		c.applyProcessEvent(event)
+		wake()
+	})
+	c.mu.Lock()
+	close(attached)
+	if c.closed {
+		c.mu.Unlock()
+		if server != nil {
+			server.close()
+		}
+		return
+	}
+	defer wake()
+	defer c.mu.Unlock()
 	for _, sample := range samples {
 		c.chart.record(sample)
 	}
 	if historyErr != nil {
 		c.notice = local("Token history: ", "Token 历史：") + historyErr.Error()
 	}
-	server, err := startServer(c.project, c.home, func(event processEvent) {
-		c.applyProcessEvent(event)
-		wake()
-	})
 	if err != nil {
 		c.notice = err.Error()
 		c.connecting = false
@@ -399,58 +426,65 @@ type workspaceView struct {
 	slashShown, slashClosing *slashPanel
 	slash                    *slashMenu
 
-	modelToast          string
-	modelToastUntil     time.Time
-	workspace           *workspace
-	screen              tcell.Screen
-	cursorStyle         tcell.CursorStyle
-	message             string
-	tokenDetails        bool
-	tokenDetailsPane    *chat
-	versionLabel        string
-	menu                workspaceMenu
-	tabMenu             *workspaceTabMenu
-	focusSince          time.Time
-	frameTimer          *time.Timer
-	statusAnimating     bool
-	transcriptAnimating bool
-	quotaBar            workspaceQuotaBar
-	fanClosedAt         time.Time
-	fanClosedSelection  int
-	stopCtrlWatch       chan struct{}
-	ctrlLastInput       time.Time
-	ctrlHintReady       bool
-	ctrlHintSince       time.Time
-	fanPane             int
-	fanTrail            []fanParent
-	themeBefore         string
-	returnPane          *chat
-	returnOverview      bool
-	motion              *paneMotion
-	restoring           *workspaceOpening
-	closingAll          bool
-	closingWindow       <-chan struct{}
-	paste               *draftPaste
-	clipboardPaste      *draftPaste
-	clipboardDeadline   time.Time
-	bufferedDraft       *draftPaste
-	draftDeadline       time.Time
-	draftTimer          *time.Timer
-	rawCRAt             time.Time
-	tabHits             []workspaceTabHit
-	paneHits            []workspacePaneHit
-	pressedFocusPane    *chat
-	pressedHistory      *transcriptHistoryPress
-	leftMouseDown       bool
-	rightMouseDown      bool
-	visualizations      []visualizationHit
-	visualizationMouse  bool
-	selectionRows       []selectionRow
-	referenceCloseHits  []referenceCloseHit
-	selection           transcriptSelection
-	transcriptFlight    transcriptFlight
-	menuRobot           robot.Design
-	menuBlink           robot.Blink
+	modelToast                      string
+	modelToastUntil                 time.Time
+	workspace                       *workspace
+	screen                          tcell.Screen
+	cursorStyle                     tcell.CursorStyle
+	message                         string
+	tokenDetails                    bool
+	tokenDetailsPane                *chat
+	versionLabel                    string
+	menu                            workspaceMenu
+	tabMenu                         *workspaceTabMenu
+	focusSince                      time.Time
+	frameTimer                      *time.Timer
+	statusAnimating                 bool
+	transcriptAnimating             bool
+	quotaBar                        workspaceQuotaBar
+	fanClosedAt                     time.Time
+	fanClosedSelection              int
+	stopCtrlWatch                   chan struct{}
+	ctrlLastInput                   time.Time
+	ctrlHintReady                   bool
+	ctrlHintSince                   time.Time
+	fanPane                         int
+	fanTrail                        []fanParent
+	fanHits                         []fanHit
+	fanPress                        fanHit
+	fanHeld                         bool
+	fanOrigin                       titleHit
+	themeBefore                     string
+	returnPane                      *chat
+	returnOverview                  bool
+	motion                          *paneMotion
+	restoring                       *workspaceOpening
+	closingAll                      bool
+	closingWindow                   <-chan struct{}
+	paste                           *draftPaste
+	clipboardPaste                  *draftPaste
+	clipboardDeadline               time.Time
+	bufferedDraft                   *draftPaste
+	draftDeadline                   time.Time
+	draftTimer                      *time.Timer
+	rawCRAt                         time.Time
+	tabHits                         []workspaceTabHit
+	paneHits                        []workspacePaneHit
+	titleHits                       []titleHit
+	titleHover, titlePress          titleHit
+	restoreSidebar, restoreOverview bool
+	pressedFocusPane                *chat
+	pressedHistory                  *transcriptHistoryPress
+	leftMouseDown                   bool
+	rightMouseDown                  bool
+	visualizations                  []visualizationHit
+	visualizationMouse              bool
+	selectionRows                   []selectionRow
+	referenceCloseHits              []referenceCloseHit
+	selection                       transcriptSelection
+	transcriptFlight                transcriptFlight
+	menuRobot                       robot.Design
+	menuBlink                       robot.Blink
 }
 
 func (v *workspaceView) Metadata() views.Metadata {
@@ -539,6 +573,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 	case nil:
 		return errBack
 	case *tcell.EventResize:
+		v.fanHits, v.fanHeld = nil, false
 		v.tabHits = v.tabHits[:0]
 		v.paneHits = v.paneHits[:0]
 		v.pressedFocusPane = nil
@@ -603,6 +638,9 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 		if v.restoring != nil {
 			return nil
 		}
+		if v.menu.kind != menuNone && v.tabMenu == nil {
+			return v.handleFanMouse(event)
+		}
 		if v.handleContextMouse(event) {
 			return nil
 		}
@@ -610,6 +648,9 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			return v.handleTabMenuMouse(event)
 		}
 		if v.handleHistoryMouse(event) {
+			return nil
+		}
+		if v.handleTitleMouse(event) {
 			return nil
 		}
 		if v.handleSessionMouse(event) {
@@ -699,8 +740,7 @@ func (v *workspaceView) HandleEvent(event tcell.Event) error {
 			return errQuit
 		}
 		if event.Key() == tcell.KeyRune && (event.Rune() == 'm' || event.Rune() == 'M') && event.Modifiers()&tcell.ModAlt != 0 {
-			w.motionOff = !w.motionOff
-			v.focusSince = time.Now()
+			v.setMotion(w.motionOff)
 			return nil
 		}
 		if v.menu.kind != menuNone {
@@ -877,6 +917,10 @@ func (v *workspaceView) advanceCloseAll() error {
 }
 
 func (v *workspaceView) closeSelectedWindow(index int) bool {
+	return v.closeWindow(index, v.tabMenu != nil)
+}
+
+func (v *workspaceView) closeWindow(index int, keepFocus bool) bool {
 	w := v.workspace
 	c := w.tabs[index]
 	c.mu.Lock()
@@ -894,7 +938,7 @@ func (v *workspaceView) closeSelectedWindow(index int) bool {
 	server := c.server
 	c.mu.Unlock()
 	active := index
-	if v.tabMenu != nil && w.active != index {
+	if keepFocus && w.active != index {
 		active = w.active
 		if index < active {
 			active--

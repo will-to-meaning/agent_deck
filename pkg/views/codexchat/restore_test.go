@@ -12,6 +12,42 @@ import (
 	"github.com/kira-peter/agent_deck/pkg/core"
 )
 
+func TestSessionLoadingMotion(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	v := &workspaceView{workspace: &workspace{}, screen: screen}
+	for _, width := range []int{minPaneWidth, 121} {
+		screen.SetSize(width, 20)
+		frame := func(at time.Duration) (tcell.Style, int) {
+			screen.Fill(' ', baseStyle)
+			v.drawSessionLoading(width, 20, at)
+			_, _, edge, _ := screen.GetContent(width/2, 9)
+			blocks := 0
+			for x := range width {
+				if r, _, _, _ := screen.GetContent(x, 10); r == '▪' {
+					blocks++
+				}
+			}
+			return edge, blocks
+		}
+		v.workspace.motionOff = false
+		a, n := frame(0)
+		b, m := frame(time.Second)
+		if a == b || n == 0 || m == 0 || n%2 != 0 || m%2 != 0 {
+			t.Fatal("expected moving frame and paired blocks")
+		}
+		v.workspace.motionOff = true
+		a, n = frame(0)
+		b, m = frame(time.Second)
+		if a != b || n+m != 0 {
+			t.Fatal("reduced motion should stay static")
+		}
+	}
+}
+
 func TestWorkspaceRestoreOpensPanesInOrderAfterEachReveal(t *testing.T) {
 	w := &workspace{}
 	v := &workspaceView{workspace: w, restoring: &workspaceOpening{
@@ -26,6 +62,15 @@ func TestWorkspaceRestoreOpensPanesInOrderAfterEachReveal(t *testing.T) {
 		w.tabs = append(w.tabs, &chat{kind: kind, project: project})
 		w.active = len(w.tabs) - 1
 	}
+	plans := make(chan workspaceRestorePlan, 1)
+	v.restoring.pending = plans
+	plan := v.restoring.plan
+	v.restoring.plan = workspaceRestorePlan{}
+	v.advanceWorkspaceRestore(open)
+	if len(w.tabs) != 0 || v.restoring == nil {
+		t.Fatal("restore must wait for discovery without blocking the view")
+	}
+	plans <- plan
 	v.advanceWorkspaceRestore(open)
 	if len(w.tabs) != 1 || w.tabs[0].project != "first" || v.motion == nil {
 		t.Fatal("startup should open only the first saved pane")

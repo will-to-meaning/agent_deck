@@ -131,19 +131,31 @@ func NewRestoredWorkspace() views.View {
 		v.message = local("Could not open the last workspace.", "无法读取上次工作区。")
 		return v
 	}
-	plan := saved.restorePlan()
-	v.restoring = &workspaceOpening{saved: saved, plan: plan}
+	// Session discovery can scan a large history. Let the first frame and
+	// transition render while it runs, even if this view is later discarded.
+	plans := make(chan workspaceRestorePlan, 1)
+	v.restoring = &workspaceOpening{saved: saved, pending: plans}
+	go func() { plans <- saved.restorePlan() }()
 	return v
 }
 
 type workspaceOpening struct {
-	saved workspaceSnapshot
-	plan  workspaceRestorePlan
-	next  int
+	pending <-chan workspaceRestorePlan
+	saved   workspaceSnapshot
+	plan    workspaceRestorePlan
+	next    int
 }
 
 func (v *workspaceView) advanceWorkspaceRestore(open func(core.SourceKind, string, string, *core.Session)) {
 	state := v.restoring
+	if state.pending != nil {
+		select {
+		case state.plan = <-state.pending:
+			state.pending = nil
+		default:
+			return
+		}
+	}
 	w := v.workspace
 	v.startPaneMotion()
 	if v.motion != nil {

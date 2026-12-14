@@ -124,6 +124,27 @@ func TestGeneratedImageAndMarkdownImageAreClickableWithToolsHidden(t *testing.T)
 	}
 }
 
+func TestDeckPreviewLaunchLink(t *testing.T) {
+	project := t.TempDir()
+	path := filepath.Join(project, "build", "deck-preview-2.5.1.exe")
+	c := &chat{project: project}
+	rows := c.transcriptRows(item{Type: "agentMessage", Text: "[打开预览版](" + filepath.ToSlash(path) + ")"}, 100)
+	found := false
+	for _, row := range rows {
+		if row.page == path && strings.Contains(row.text, filepath.Base(path)) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing preview launch link: %+v", rows)
+	}
+	for _, bad := range []string{"build/other.exe", "../build/deck-preview-2.5.1.exe", "build/deck-preview-2.5.1.exe --flag"} {
+		if visualizationPath(project, bad) != "" {
+			t.Fatalf("unexpected launch link %q", bad)
+		}
+	}
+}
+
 func TestMarkdownPreviewIsClickableWithWindowsDrivePrefix(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {

@@ -71,6 +71,8 @@ func (c *chat) beginUsage(question string) {
 		u.baseInput, u.baseOutput = last.Input, last.Output
 	}
 	c.usageExit = nil
+	c.toolAt = time.Time{}
+	c.failedAt = time.Time{}
 	c.retrying = false
 	c.thinkingDots = tokenDotMeter{initialized: true}
 	c.liveUsage = u

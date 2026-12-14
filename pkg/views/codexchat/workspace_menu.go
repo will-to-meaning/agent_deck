@@ -46,6 +46,7 @@ const (
 	menuCloseWindow
 	menuMode
 	menuAutoApprove
+	menuMotion
 	menuToolCalls
 	menuChatAppearance
 	menuChatChoice
@@ -63,6 +64,7 @@ const (
 	rootMode
 	rootChatAppearance
 	rootLanguage
+	rootMotion
 	rootTokenChart
 	rootAutoApprove
 	rootCloseAll
@@ -194,7 +196,9 @@ func (w *workspace) restart(index int) bool {
 }
 
 func (v *workspaceView) openMenu(kind menuKind, selected int) {
+	v.fanHits, v.fanHeld = nil, false
 	if kind == menuRoot {
+		v.fanOrigin = titleHit{}
 		v.fanTrail = nil
 		v.fanPane = -1
 		if len(v.workspace.tabs) > 0 && !v.workspace.overview {
@@ -203,7 +207,10 @@ func (v *workspaceView) openMenu(kind menuKind, selected int) {
 	}
 	now := time.Now()
 	v.fanClosedAt = time.Time{}
-	v.menu = workspaceMenu{kind: kind, list: visual.OptionList{Selected: selected}, flashAt: now, openedAt: now}
+	v.menu = workspaceMenu{kind: kind, list: visual.OptionList{Selected: selected}, openedAt: now}
+	if kind == menuCloseWindow {
+		v.menu.flashAt = now
+	}
 }
 
 func (v *workspaceView) pushMenu(kind menuKind, selected int) {
@@ -233,10 +240,15 @@ func (v *workspaceView) menuTarget() int {
 }
 
 func (v *workspaceView) popMenu() {
+	v.fanHits, v.fanHeld = nil, false
 	v.restoreTheme()
 	if n := len(v.fanTrail); n > 0 {
 		v.menu = v.fanTrail[n-1].menu
 		v.fanTrail = v.fanTrail[:n-1]
+		return
+	}
+	if v.fanOrigin.pane != nil {
+		v.closeMenu()
 		return
 	}
 	v.openMenu(menuRoot, 0)
@@ -250,6 +262,7 @@ func (v *workspaceView) restoreTheme() {
 }
 
 func (v *workspaceView) closeMenu() {
+	v.fanOrigin, v.fanHits, v.fanHeld = titleHit{}, nil, false
 	v.restoreTheme()
 	if v.menu.kind == menuRoot && v.tabMenu == nil && !v.workspace.motionOff {
 		v.fanClosedAt, v.fanClosedSelection = time.Now(), v.menu.list.Selected
@@ -326,6 +339,10 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 			rows = append(rows, menuRow{label: mode.label()})
 		}
 		return local("Work mode", "工作模式"), rows
+	case menuMotion:
+		rows := []menuRow{{label: local("Off", "关")}, {label: local("On", "开")}}
+		rows[w.motionChoice()].detail = "✓"
+		return local("Workspace motion", "工作区动效"), rows
 	case menuAutoApprove, menuToolCalls:
 		c := w.tabs[v.fanPane]
 		c.mu.Lock()
@@ -375,6 +392,9 @@ func (v *workspaceView) menuRows() (string, []menuRow) {
 		}
 		rows := []menuRow{{label: local("Enter a model ID…", "手动输入模型 ID…")}}
 		models := slices.Clone(c.models)
+		if c.agentKind() == core.SourceCodex && !slices.Contains(models, core.GPT63Astra) {
+			models = append(models, core.GPT63Astra)
+		}
 		if c.agentKind() == core.SourceClaude && len(models) == 0 {
 			models = []string{"sonnet", "opus", "haiku"}
 		}
@@ -402,7 +422,7 @@ func (v *workspaceView) opensSubmenu() bool {
 	switch v.menu.kind {
 	case menuRoot:
 		switch v.menu.list.Selected {
-		case rootTheme, rootModel, rootMode, rootAutoApprove, rootChatAppearance, rootLanguage:
+		case rootTheme, rootModel, rootMode, rootAutoApprove, rootChatAppearance, rootLanguage, rootMotion:
 			return true
 		case rootClose:
 			return v.fanPane < 0
@@ -476,10 +496,14 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 		delta := map[tcell.Key]int{tcell.KeyUp: -1, tcell.KeyDown: 1, tcell.KeyPgUp: -5, tcell.KeyPgDn: 5}[key]
 		previous := m.list.Selected
 		m.list.Move(len(rows), delta)
-		m.flashAt, m.notice = time.Now(), ""
+		now := time.Now()
+		m.notice = ""
+		if m.kind == menuCloseWindow && previous != m.list.Selected {
+			m.flashAt = now
+		}
 		m.wrap = visual.FanWrap{}
 		if !w.motionOff && previous != m.list.Selected && (previous+delta < 0 || previous+delta >= len(rows)) {
-			m.wrap = visual.FanWrap{From: previous, To: m.list.Selected, Started: m.flashAt}
+			m.wrap = visual.FanWrap{From: previous, To: m.list.Selected, Started: now}
 		}
 		if m.kind == menuTheme {
 			applyTheme(visual.Themes()[m.list.Selected].ID)
@@ -554,6 +578,8 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				} else {
 					v.closeSelectedWindow(v.fanPane)
 				}
+			case rootMotion:
+				v.pushMenu(menuMotion, w.motionChoice())
 			case rootAutoApprove:
 				c := w.tabs[v.fanPane]
 				c.mu.Lock()
@@ -588,6 +614,9 @@ func (v *workspaceView) handleMenu(event *tcell.EventKey) error {
 				w.overview = false
 				return v.advanceCloseAll()
 			}
+		case menuMotion:
+			v.setMotion(i == 1)
+			v.popMenu()
 		case menuAutoApprove:
 			c := w.tabs[v.fanPane]
 			c.mu.Lock()

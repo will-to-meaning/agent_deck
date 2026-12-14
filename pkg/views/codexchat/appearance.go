@@ -59,6 +59,11 @@ func (v *workspaceView) scheduleFrame(elapsed time.Duration) {
 		if !v.workspace.motionOff {
 			delay = min(delay, 30*time.Millisecond)
 		}
+	case v.restoring != nil && v.restoring.pending != nil:
+		delay = 80 * time.Millisecond
+		if !v.workspace.motionOff {
+			delay = 33 * time.Millisecond
+		}
 	case v.restoring != nil:
 		delay = 16 * time.Millisecond
 	case v.workspace.motionOff:
@@ -142,13 +147,61 @@ func (v *workspaceView) elapsed() time.Duration {
 	return time.Since(v.focusSince)
 }
 
+func (v *workspaceView) drawSessionLoading(width, height int, elapsed time.Duration) {
+	label := local("Loading sessions", "正在读取会话")
+	size := textwidth.StringWidth(label)
+	track := min(10, (width-size-10)/2)
+	w := size + 2*track + 8
+	x, y := (width-w)/2, height/2
+	start := x + track + 4
+	light := statusLight{base: flowCyan}
+	if !v.workspace.motionOff {
+		light.mark = '●'
+		light.phase = elapsed.Seconds()
+		light.age = light.phase
+	}
+	style := func(color visual.RGB) tcell.Style {
+		return baseStyle.Foreground(inkColor(color)).Bold(true)
+	}
+	for col := range w {
+		top, bottom := light.edges(col, w)
+		a, b := '─', '─'
+		switch col {
+		case 0:
+			a, b = '╭', '╰'
+		case w - 1:
+			a, b = '╮', '╯'
+		}
+		v.screen.SetContent(x+col, y-1, a, nil, style(top))
+		v.screen.SetContent(x+col, y+1, b, nil, style(bottom))
+		if col == 0 || col == w-1 {
+			v.screen.SetContent(x+col, y, '│', nil, style(top))
+		}
+	}
+	if !v.workspace.motionOff {
+		light.eachBlock(track, ink.Background, func(i int, color visual.RGB) {
+			v.screen.SetContent(start-3-i, y, '▪', nil, style(color))
+			v.screen.SetContent(start+size+2+i, y, '▪', nil, style(color))
+		})
+	}
+	col := 0
+	for _, r := range label {
+		color := light.color(float64(col) / float64(size))
+		textwidth.Draw(v.screen, start+col, y, string(r), style(visual.Mix(color, ink.Text, .32)))
+		col += textwidth.StringWidth(string(r))
+	}
+}
+
 func (v *workspaceView) renderEmpty(width, height int, elapsed time.Duration, now time.Time) {
 	screen := v.screen
-	v.renderWorkspaceHeader(width, local("Agent Workspace", "Agent 工作区"), "", "")
 	if v.restoring != nil {
+		if v.restoring.pending != nil {
+			v.drawSessionLoading(width, height, elapsed)
+		}
 		v.renderWorkspaceFooter(width, height-1, local("Opening windows…", "正在逐个打开窗口…"), now)
 		return
 	}
+	v.renderWorkspaceHeader(width, local("Agent Workspace", "Agent 工作区"), "", "")
 	w := min(54, width-6)
 	x, y := (width-w)/2, (height-5)/2
 	visual.Starfield(width-4, height-5, min(80, width*height/35), 37, elapsed, func(point visual.Speck) {

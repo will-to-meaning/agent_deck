@@ -327,6 +327,9 @@ func (c *chat) startClaudeTurn(input string, references ...messageReference) {
 					}
 				}
 			}
+			if c.lastTurnStatus == "failed" {
+				c.failedAt = time.Now()
+			}
 			if !interrupted && waitErr == nil && state.finished && c.lastTurnStatus == "completed" {
 				c.completedAt = time.Now()
 			}
@@ -618,6 +621,7 @@ func (t *claudeTurn) apply(c *chat, event claudeEvent) {
 				c.appendClaudeMessage(id, "assistant", t.replyText(current, part.Text), messageID)
 				t.replied = true
 			case "tool_use":
+				c.toolAt = c.lastActivity
 				c.codexResponding = false
 				command := part.Name
 				var args struct {

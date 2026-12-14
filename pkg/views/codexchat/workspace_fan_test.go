@@ -8,6 +8,95 @@ import (
 	visual "github.com/will-to-meaning/terminal_visuals"
 )
 
+func TestFanMouseTargetsVisibleLevelsAndTitleOrigin(t *testing.T) {
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(160, 42)
+	c := &chat{ready: true, model: "gpt-6.3-astra"}
+	w := &workspace{tabs: []*chat{c}, motionOff: true}
+	v := &workspaceView{workspace: w, screen: screen}
+	defer v.Cleanup()
+	render := func() {
+		t.Helper()
+		if err := v.Render(); err != nil {
+			t.Fatal(err)
+		}
+		if !v.visualizationMouse {
+			t.Fatal("mouse disabled")
+		}
+	}
+	click := func(depth, index int) {
+		t.Helper()
+		render()
+		for _, h := range v.fanHits {
+			if h.depth == depth && h.index == index {
+				clickWorkspace(t, v, h.x+h.width-1, h.y)
+				return
+			}
+		}
+		t.Fatalf("missing level %d option %d", depth, index)
+	}
+	if err := v.HandleEvent(tcell.NewEventKey(tcell.KeyF1, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	click(0, rootModel)
+	click(1, 0)
+	if v.menu.kind != menuModel {
+		t.Fatal("mouse did not open model choices")
+	}
+	click(0, rootTheme)
+	if v.menu.kind != menuTheme {
+		t.Fatal("parent not clickable")
+	}
+	render()
+	clickWorkspace(t, v, 157, 1)
+	if v.menu.kind != menuNone || c.closed {
+		t.Fatal("outside click should only dismiss")
+	}
+	for _, action := range []string{"mode", "model"} {
+		render()
+		var hit titleHit
+		for _, h := range v.titleHits {
+			if h.action == action {
+				hit = h
+				break
+			}
+		}
+		if hit.width == 0 {
+			t.Fatal(action)
+		}
+		x := hit.x + hit.width/2
+		clickWorkspace(t, v, x, hit.y)
+		render()
+		_, rows := v.menuRows()
+		layout := v.fanLayouts(160, 42, rows, v.menu.list.Selected, false)[0].layout
+		if len(layout.Connector) == 0 || layout.Connector[0].X != x || layout.Connector[0].Y != hit.y+1 {
+			t.Fatalf("%s connector %v", action, layout.Connector)
+		}
+		want := visual.FanRight
+		if action == "mode" {
+			want = visual.FanLeft
+		}
+		if layout.Direction != want || layout.Connector[1].Glyph != '│' || layout.Anchor.Y <= hit.y+2 {
+			t.Fatalf("wrong turn for %s: %v", action, layout.Connector)
+		}
+		before := v.menu.list.Selected
+		if err := v.HandleEvent(tcell.NewEventMouse(x, hit.y, tcell.WheelDown, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if !v.menu.flashAt.IsZero() || before == v.menu.list.Selected {
+			t.Fatal("wheel should change only the option")
+		}
+		clickWorkspace(t, v, 0, 0)
+		if v.menu.kind != menuNone {
+			t.Fatal("title menu stayed open")
+		}
+	}
+}
+
 func TestBottomPaneMenuUsesItsConnectorForNavigation(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	if err := screen.Init(); err != nil {
